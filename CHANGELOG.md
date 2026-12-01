@@ -11,3 +11,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Release stages: researc
 - 2026-12-01: RB-W2 (AirportMtkWlan re-evaluation, candidate B) and ADR-0002 (proposed) added (WIRELESS#16).
 - 2026-12-01: RB-W2 §13: AirportMtkWlan v2.3.7/v2.3.6 delta, official binaries verified against a rebuild, panic report traced, third review (B7 and W7 GO with conditions) (WIRELESS#16).
 - 2026-12-01: RB-W2 §14: B7 hardware result, AWDL channel analysis, cause of the bluetoothd restarts (WIRELESS#16).
+- 2026-12-01: RB-W2 §15: feature-by-feature path to "everything works" and top 3 steps; corrections to §14 (WIRELESS#16).

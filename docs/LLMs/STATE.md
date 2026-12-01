@@ -1,8 +1,9 @@
 # STATE: Ryzentosh-WIRELESS
 
-Updated: 2026-12-01 (B7 hardware result) by the Project Lead for WIRELESS#16 (claude-opus-5-5/high).
+Updated: 2026-12-01 (path to "everything works", RB-W2 §15) by the Project Lead for WIRELESS#16 (claude-opus-5-5/high).
 
 ## In progress (WIRELESS#16, ownback/Ryzentosh#2)
+- **RB-W2 §15: feature table and top 3 steps.** C′ is the best complete set today (only 1.1.3 leaves a DFS AP; `2a9f051` does not). AirPods calls: stay on chip class 0 (CVSD). iPhone is seen by the Mac but flagged Hidden. Rates of the two drivers are not comparable (RX vs TX). Waiting for the owner's C′ boot; nothing running here.
 - RB-W2 written: `docs/LLMs/re/RB-W2-airportmtk-reevaluation.md`. Candidate B = AirportMtkWlan PR #44 head a6e9098 (no #42), built and hashed; kext set in the gitignored `temp/kextset/B`. Verdict sent to the Orchestrator. ADR-0002 (proposed, recommends option 3: keep ADR-0001, interim kexts) waits for the owner.
 - Fable-5-2 review of #44 (RB-W2 §11): GO with conditions. bluetoothd read on the live system carries in-memory patches; compare pages with the CodeDirectory before citing bytes (RB-W2 §4). The two bluetoothd boot-args are needed under B and D for extended advertising (inferred).
 - Open 1.1.3 defect (two events on one boot, 08:19 and 13:14:54, different pictures, cause unknown): connectivity stalls, association stays up, Wi-Fi off/on ends them, RB-W2 §10; add "speed after 30+ min" to every test (en1 Ierrs only recorded: ~4 % in the good state too).
