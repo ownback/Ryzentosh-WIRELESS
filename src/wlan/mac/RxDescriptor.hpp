@@ -34,7 +34,8 @@ struct RxInfo {
     uint16_t wlanIndex;
     uint8_t channel; // the descriptor's channel number field
     uint8_t amsduPosition; // 0: not part of an A-MSDU
-    uint8_t bodyPadding;   // bytes between the end of the 802.11 header and the body
+    uint8_t bodyPadding;   // bytes between the end of the 802.11 header and the body; the parser
+                           // doesn't know the header's length: check header + padding against the size
     int8_t rssi; // strongest chain in dBm; valid with hasRxVector
     bool toUs;   // unicast to an address the hardware owns
     bool decrypted;
