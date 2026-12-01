@@ -5,7 +5,7 @@ Updated: 2026-12-01 (v2.3.7 reviewed) by the Project Lead for WIRELESS#16 (claud
 ## In progress (WIRELESS#16, ownback/Ryzentosh#2)
 - RB-W2 written: `docs/LLMs/re/RB-W2-airportmtk-reevaluation.md`. Candidate B = AirportMtkWlan PR #44 head a6e9098 (no #42), built and hashed; kext set in the gitignored `temp/kextset/B`. Verdict sent to the Orchestrator. ADR-0002 (proposed, recommends option 3: keep ADR-0001, interim kexts) waits for the owner.
 - Fable-5-2 review of #44 (RB-W2 §11): GO with conditions. bluetoothd read on the live system carries in-memory patches; compare pages with the CodeDirectory before citing bytes (RB-W2 §4). The two bluetoothd boot-args are needed under B and D for extended advertising (inferred).
-- Open 1.1.3 defect (one occurrence, a second possible at 13:16, cause unknown): download collapse after ~28 min, RB-W2 §10; add "speed after 30+ min" to every test (en1 Ierrs only recorded: ~4 % in the good state too).
+- Open 1.1.3 defect (two events on one boot, 08:19 and 13:14:54, different pictures, cause unknown): connectivity stalls, association stays up, Wi-Fi off/on ends them, RB-W2 §10; add "speed after 30+ min" to every test (en1 Ierrs only recorded: ~4 % in the good state too).
 - Nothing measured. Test plan: T1 (AP on ch 44, 1.1.3, no reboot), then B; C′ reviewed: GO with conditions, AP on ch 52, own boot (RB-W2 §12). D: NO-GO for now. **v2.3.7 replaces B (RB-W2 §13):** kext code = B plus PR #42; official zips byte-identical to our rebuild; B7 (full) and W7 (v2.3.7 Wi-Fi + today's BT) reviewed GO with conditions, no lasting harm found (not covered: silent memory corruption, so back up first). The panic in MtkWireless#11 was patcher 2.2.1, fixed since. Owner accepts panic risk. Not booted. W2–W11 on hold.
 
 

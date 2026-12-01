@@ -160,20 +160,51 @@ rewrites the **HCI commands** (control transfers) on the way (`AirportMtkBtPatch
 events or data (interrupt and bulk pipes). So command-side translation is possible from a kext, at the price of a global
 USB hook. W8 should count this as an option; it still needs the owner's decision.
 
-## 10. Open 1.1.3 defect: download collapse (seen once, a second event possible, 2026-12-01)
+## 10. Open 1.1.3 defect: download collapse (two events on one boot, 2026-12-01)
 
 Reported by the Orchestrator (control plane, local logs), boot 07:51, ch 52/80 MHz, Tx 867: at about 08:19 downloads fell to
 11–55 KB/s with normal pings (0–2 % loss); en1 showed 7,040 input errors of about 162k packets (4 %). Cycling Wi-Fi power
 restored 12.7 MB/s at once.
 **The Ierrs rate doesn't distinguish the stall:** in the good state afterwards (08:22:25–08:27:25, 6.3–6.7 MB/s) en1 showed 1,050 new
-input errors in 26,866 packets (3.9 %), so about 4 % is there either way. The 4 % is a recorded value, not evidence of a cause. One confirmed occurrence; **cause not shown to be the driver**, nothing captured.
+input errors in 26,866 packets (3.9 %), so about 4 % is there either way. The 4 % is a recorded value, not evidence of a cause. Two events; **cause not shown to be the driver**, nothing captured.
 Counters read from ioreg afterwards (08:3x, same boot): `RxFillFail` 297, `RxWrongBSS` about 9,170, `RxIRQRescues` 35, no
 MCU timeouts, DMA stalls, resets, deaf-RX or SER events.
 
-**Possible second event, 13:16, same boot** (reported by the Orchestrator, local logs, not re-checked here): two consecutive 1 MB tests 45 s apart got
-0 B/s; the watch cycled Wi-Fi and the next test was 6.1 MB/s. The watch can't tell a Wi-Fi stall from an unreachable test server or a DNS failure, so
-it counts as possible only. Between 08:22 and 13:16 every logged reading was ≥ 0.8 MB/s (the 0.8 came during other speed runs); there was no logging
-10:13–12:30. Recovery after the Wi-Fi cycle doesn't prove the cause either.
+**Second event, 13:14:54–13:16:27, same boot: a real loss of connectivity, not a test-server problem** (read from the local system log; the
+earlier "possible" and "the kext logged nothing" were withdrawn by the Orchestrator: zsh's `log` builtin had run instead of `/usr/bin/log`).
+
+| Time | Event 1 (observed) | Time | Event 2 (observed) |
+|---|---|---|---|
+| 07:51–07:55 | 52 DNS-failure symptoms in the first five minutes of the boot, then 9 until 08:10 | 08:22–13:14 | none |
+| 07:55:51 | macOS sets "tcp friction (early)"; it stays until the Wi-Fi cycle | 13:14:47 | last successful TCP connects (all before it fine) |
+| 08:14–08:20 | **every** TCP connect succeeds (5–31 a minute) | 13:14:54 → | **no** TCP connect succeeds until the cycle (first failing one 13:14:54; 13:15: 0 of 10) |
+| 08:16:32 | auto-join: "Already associated" | 13:14:56 | "Broken backhaul (tcp friction strong)", auto-join trigger `broken_backhaul` |
+| 08:20:02, 08:20:35 | DNS-failure symptoms (2); data-path symptom: DNS only, ARP 0, RSSI 0 | 13:14:57, 13:15:15, :45, 13:16:05 | DNS-failure symptoms (4); ARP 0, RSSI 0, AWDL 0 |
+| 08:21:04 | 10.7 KB/s; local ping 20/20, 1.0–2.0 ms | 13:14:59, 13:15:25 | macOS's own "LOCAL probe" ping: 3 of 3 lost, twice |
+| 08:21:19 | Wi-Fi off/on by hand | 13:16:27 → 13:16:39 | the watch switches Wi-Fi off/on |
+| 08:21:52 | 12.7 MB/s | 13:16:44 | first successful TCP connects, 17 s after the off |
+
+- **They are not the same picture** (observed). Event 1: link, ping and connects fine, throughput gone. Event 2: nothing passes, including the local
+  probe. The probe's address is redacted; that it is the gateway is inferred from its name. If so, event 2 is below the AP's uplink, not an Internet outage.
+- **The metric of 61 doesn't belong to event 1** (observed). `FaultReasonL2DatapathStallCount` and `FaultReasonSlowWiFiDnsFailure` in the record are the
+  count since boot: 61 = the DNS-failure symptoms from 07:51 to 08:10, 63 = plus the two at 08:20, 67 = plus the four of event 2. The two counters
+  move together, so each "L2 stall" seems to be a DNS symptom relabelled (inferred). `RxDataStallEvent` = 0 means nothing here: the driver reports
+  zero for every LQM field except `beaconRecv=8` (constant), and IO80211 says "LinkQualityMonitor not supported".
+- **Onset of event 1 is unknown.** "About 28 min after boot" was the first measurement; friction was flagged at 07:55:51. DNS symptoms in the first
+  minutes of a boot may be ordinary.
+- **Before both events the log shows nothing from the driver**: no line from the MtkWireless kext or mentioning its names between 08:10 and 08:21:30 or between
+  13:12 and 13:17 other than the AWDL enable/disable of the two cycles, and no deauth, disassociation, channel change or reset before the cycles; at 13:15:06 macOS still says "Already associated". The published counters
+  (14:28) show 0 deauth, disassociation, SER, full resets, DMA stalls, MCU timeouts and deaf resets. `RxIRQRescues` went 35 (08:3x) → 124, `RxFillFail` 297 → 358;
+  when they rose is unknown. **1.1.3's own recovery saw neither stall.**
+- **Ierrs:** steady at about 3.5 per second (1,034–1,086 in all 43 ordinary five-minute windows, whatever the traffic; the same rate over the 10:12–12:30 gap; the window with event 2 has about 210 more than expected for its length, the one after the reconnect also more: 1,137), so the "4 %" is an artefact of dividing by the
+  traffic. `RxWrongBSS` is about as large (80,461 against 83,673 at 14:28), but its usual path (`ieee80211_input.c:429`, `goto out`) doesn't count as an input
+  error, so the link isn't shown.
+- **Upstream:** no matching report in the texts read (MtkWireless#3, #10, #11; Arxusion#33 and the issues and PR texts saved here). Not an exhaustive search. AirportMtkWlan #30/#35
+  changed the receive block-ack and A-MSDU state later, which would fit H1, but nobody has reported this symptom there.
+- **For the hypotheses:** pings, SYN-ACKs and DNS normally all travel on TID 0, so a stuck TID 0 receive window (H1) could explain event 2; event 1, with pings fine and
+  only bulk data starved, fits its A-MSDU variant better. H2 (missed RX interrupts) fits "nothing passes" better, but the 2 s drain should end it. New **H4** (key or sequence state, for example after a group or
+  pairwise rekey; WPA3-transition): fits a total loss with the association up; no evidence. H3 (AP side) stays open. One more capture during a stall would separate TX from RX: `netstat -I en1 -b` twice, `ioreg` counters
+  twice and a ping to the gateway **before** cycling Wi-Fi (a gap in today's watch).
 
 Hypotheses (from the source at the v1.1.3 tag, `424f976`, none tested):
 - H1: a stale receive-side state per peer or TID (BA reorder window, A-MSDU identity, keys). It fits "TCP is starved, pings are
