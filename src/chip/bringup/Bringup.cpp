@@ -255,10 +255,18 @@ BringupResult bringUp(ChipAccess &chip, BringupMode mode, const FirmwarePlan &pa
     return result;
 }
 
-bool bringupRetriable(BringupError error)
+BringupEnd bringupEnd(BringupError error)
 {
-    return error != BringupError::None && error != BringupError::Cancelled && error != BringupError::DeviceGone &&
-           error != BringupError::WrongChip;
+    switch (error) {
+    case BringupError::None:
+        return BringupEnd::Ok;
+    case BringupError::Cancelled:
+    case BringupError::DeviceGone:
+    case BringupError::WrongChip:
+        return BringupEnd::GivenUp; // another attempt can't help
+    default:
+        return BringupEnd::Failed;
+    }
 }
 
 const char *bringupErrorName(BringupError error)

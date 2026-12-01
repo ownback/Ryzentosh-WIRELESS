@@ -12,6 +12,7 @@
 
 #include "../firmware/FirmwareImage.hpp"
 #include "../mcu/McuMessage.hpp"
+#include "ResetCoordinator.hpp"
 
 namespace rzw {
 namespace chip {
@@ -32,9 +33,11 @@ public:
     virtual uint32_t read(uint32_t address) = 0; // chip address; all ones if the device is gone
     virtual void write(uint32_t address, uint32_t value) = 0;
     virtual void sleepMs(uint32_t ms) = 0;
+    // Whether this bring-up has been told to give up. Belongs to its generation: false again
+    // for the next one.
     virtual bool cancelled() = 0;
     // Sends a command and waits for its answer. A wait that is under way ends early when
-    // cancelled() becomes true; a command issued after that still gets its own timeout.
+    // cancelled() becomes true, within 100 ms; a command issued after that still gets its own timeout.
     virtual McuOutcome command(McuCommand command, const void *payload, size_t size, uint32_t timeoutMs,
                                uint32_t *status) = 0;
     // Queues a piece of firmware; returns once the memory is free again, or false.
@@ -90,8 +93,8 @@ enum class BringupMode : uint8_t {
 
 BringupResult bringUp(ChipAccess &chip, BringupMode mode, const FirmwarePlan &patch, const FirmwarePlan &ram);
 
-// False if another attempt can't help.
-bool bringupRetriable(BringupError error);
+// What ResetCoordinator::finished gets.
+BringupEnd bringupEnd(BringupError error);
 
 const char *bringupErrorName(BringupError error);
 

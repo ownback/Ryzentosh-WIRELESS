@@ -16,7 +16,8 @@ constexpr uint32_t kLengthShift = 16;
 constexpr uint32_t kLengthMask = 0x3fff;
 constexpr uint32_t kDropMask = 1u << 12 | 1u << 14; // "to host A", "drop"; mt76's other drop rules are for WED
 
-static_assert(dmaReachable(0, 1) && dmaReachable(0xffffffff, 1), "the last byte below 4 GB");
+static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "descriptors are little-endian");
+static_assert(!dmaReachable(0, 1) && dmaReachable(1, 1) && dmaReachable(0xffffffff, 1), "the last byte below 4 GB");
 static_assert(!dmaReachable(0xffffffff, 2) && !dmaReachable(kDmaEnd, 1) && !dmaReachable(~0ull, 2), "4 GB and up");
 
 } // namespace

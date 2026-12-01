@@ -74,7 +74,7 @@ struct SimChip final : ChipAccess {
     int ownRequests = 0, quiesced = 0, halted = 0, resets = 0, semaphoreTakes = 0, semaphoreReleases = 0;
     uint32_t pciePower = 0x12, startOption = 99, startAddress = 99;
     uint32_t pendingAddress = 0, pendingSize = 0, pendingMode = 0, gotten = 0;
-    bool receiving = false, patchCommand = false;
+    bool patched = false, receiving = false, patchCommand = false;
     std::map<uint32_t, Bytes> memory;
     std::vector<std::string> trace;
 
@@ -129,6 +129,7 @@ struct SimChip final : ChipAccess {
             if (!(value & reg::kWifiResetRelease)) {
                 CHECK(!interrupts); // nobody may touch the subsystem now
                 inReset = true;
+                patched = false;
                 resetAt = slept;
                 initDone = ready = hostOwned = semaphore = receiving = false;
                 ++resets;
@@ -170,11 +171,14 @@ struct SimChip final : ChipAccess {
     }
     McuOutcome command(McuCommand c, const void *payload, size_t size, uint32_t timeoutMs, uint32_t *status) override
     {
+        // Every command gets 3 s, except a release that follows an error.
+        const bool release = c.id == 0x10 && word(payload, 0) == 0;
+        CHECK(timeoutMs == (release && !patched ? 500 : 3000));
         if (transportFails()) {
             commandMs += gone || failHow == McuOutcome::Timeout ? timeoutMs : 0;
             return gone ? McuOutcome::Timeout : failHow;
         }
-        if (releaseHangs && c.id == 0x10 && word(payload, 0) == 0) {
+        if (releaseHangs && release) {
             commandMs += timeoutMs;
             return McuOutcome::Timeout;
         }
@@ -213,6 +217,7 @@ struct SimChip final : ChipAccess {
             break;
         case 0x07:
             CHECK(semaphore && size == 4 && gotten == pendingSize);
+            patched = true;
             trace.push_back("patched");
             break;
         case 0x02:
@@ -430,12 +435,13 @@ static void testFaults(const Images &images)
             checkEnd(chip, result, reset);
             CHECK(chip.semaphoreReleases == (chip.semaphoreTakes && !chip.semaphoreBusy ? 1 : 0));
             CHECK(std::strcmp(bringupErrorName(result.error), "unknown"));
-            CHECK(bringupRetriable(result.error) ==
-                  (result.error != BringupError::None && result.error != BringupError::DeviceGone &&
-                   result.error != BringupError::WrongChip));
+            const bool hopeless = result.error == BringupError::DeviceGone || result.error == BringupError::WrongChip;
+            CHECK(bringupEnd(result.error) == (result.error == BringupError::None ? BringupEnd::Ok
+                                               : hopeless                         ? BringupEnd::GivenUp
+                                                                                  : BringupEnd::Failed));
         }
     }
-    CHECK(!bringupRetriable(BringupError::Cancelled));
+    CHECK(bringupEnd(BringupError::Cancelled) == BringupEnd::GivenUp);
     SimChip good;
     bringUp(good, BringupMode::First, images.patch, images.ram);
     CHECK(good.transport == 1 + 1 + 22 + 1 + 1 + 1 + 1 + 1 + 1 + 1); // 90000 bytes are 22 pieces
@@ -549,6 +555,13 @@ static void testCoordinator()
     c.finished(c.generation(), BringupEnd::Failed, 3000);
     c.finished(c.generation(), BringupEnd::Failed, 3000);
     CHECK(c.state() == ChipState::Waiting && c.retryAt() == 4000);
+    c.stop();
+    c.start(); // a fault seen before stop and start belongs to the old bring-up
+    c.requestReset(c.generation(), 0);
+    c.stop();
+    c.start();
+    CHECK(c.finished(c.generation(), BringupEnd::Failed, 0) == ChipAction::Start);
+    CHECK(c.finished(c.generation(), BringupEnd::Ok, 0) == ChipAction::None && c.state() == ChipState::Running);
     c.stop();
     c.start(); // a firmware assert between ready and the end of the bring-up isn't lost
     CHECK(c.requestReset(c.generation(), 5) == ChipAction::None && c.requestReset(c.generation() - 1, 5) == ChipAction::None);

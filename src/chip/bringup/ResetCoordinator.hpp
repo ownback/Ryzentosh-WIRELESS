@@ -25,7 +25,7 @@ enum class ChipState : uint8_t {
 
 enum class BringupEnd : uint8_t {
     Ok,
-    Failed,  // worth another attempt, see bringupRetriable
+    Failed,  // worth another attempt
     GivenUp, // device gone, wrong chip or cancelled
 };
 
@@ -33,7 +33,7 @@ enum class ChipAction : uint8_t {
     None,
     Start,  // run bringUp(First)
     Reset,  // run bringUp(Reset)
-    Cancel, // make the running bringUp return
+    Cancel, // make ChipAccess::cancelled() true for this generation
     Halt,   // stop the running chip: ChipAccess::quiesce and halt
 };
 
@@ -60,7 +60,9 @@ public:
     // Call at or after retryAt(). If it is early, it does nothing and state() stays Waiting.
     ChipAction retry(uint64_t nowMs);
 
-    // Goes up with every start, reset and retry. Tag MCU waits and interrupts with it.
+    // Goes up with every start, reset and retry. A reporter latches it when that generation's
+    // interrupts go on (prepareDma) or its command is sent, never when it reports: a late
+    // report of the old firmware must not look like one of the new.
     uint32_t generation() const { return generation_; }
     ChipState state() const { return state_; }
     uint64_t retryAt() const { return retryAt_; }
