@@ -264,9 +264,21 @@ BringupEnd bringupEnd(BringupError error)
     case BringupError::DeviceGone:
     case BringupError::WrongChip:
         return BringupEnd::GivenUp; // another attempt can't help
-    default:
+    case BringupError::FirmwareOwnTimeout:
+    case BringupError::DriverOwnTimeout:
+    case BringupError::ResetTimeout:
+    case BringupError::DmaFailed:
+    case BringupError::HostOwnTimeout:
+    case BringupError::SemaphoreRefused:
+    case BringupError::SemaphoreNotReleased:
+    case BringupError::CommandFailed:
+    case BringupError::CommandTimeout:
+    case BringupError::CommandRejected:
+    case BringupError::ScatterFailed:
+    case BringupError::ReadyTimeout:
         return BringupEnd::Failed;
     }
+    return BringupEnd::GivenUp; // not a BringupError: don't retry what nobody knows
 }
 
 const char *bringupErrorName(BringupError error)
