@@ -55,15 +55,17 @@ reports that all match 25G241.
 - **#44 read in full by the Lead**; independent fable-5-2 review: section 11. `#42` dropped: base
   `9bc7ad0`, GitHub reports CONFLICTING; `mwx_split_msdu_offset` (`MtkMwx.cpp:8242`) now requires `size >= offset+14` and
   length ≤ available, so the over-read isn't reachable. Its SNAP check is the only part missing.
-- **bluetoothd 25G241** (`sha256 ceebf25e…`, x86_64): the 3 patterns of v2.3.5 and the 2 of #44 each occur exactly once,
+- **bluetoothd 25G241** (x86_64, CDHash `4aa1a45599a13a69490d4021ddeea12088ba749e`): the 3 patterns of v2.3.5 and the 2 of #44 each occur exactly once,
   none crosses a page, and each sits in the function its name says (log/pref strings next to the site: "extended scans"
   0x10040c4c6, "Scan With New Vsc" 0x10040f5d7, "Enhanced Connections" 0x10040ff5e and "V2" 0x1004101d5). The
   MtkLoadRomPatch pattern occurs once. `BlueTool` has the skip-firmware path string.
 - **The bluetoothd we read is not pristine.** Reading `/usr/sbin/bluetoothd` on the running system returns pages that the
-  loaded kexts patched in memory (the file's sha256 `ceebf25e…`, also quoted in RB-W1, is therefore **not** Apple's). Checked against
+  loaded kexts patched in memory (so the sha256 of the file as read here is **not** Apple's; the one RB-W1 quoted has been removed. The CDHash above is
+  computed from the embedded signature and matches `codesign`). Checked against
   the embedded CodeDirectory: 7 of 2885 x86_64 pages mismatch (0x1000e9000, 0x1001e3000, 0x1001fa000, 0x10033a000, 0x10033b000,
   0x100379000, 0x100510000), 1 of 76 in BlueTool (0x100034000). The arm64e slice is clean. All 5 pattern sites, the boot-arg
   parsers and the BAM table are on clean pages. The BAM *lookup* code (0x1000e9926) is on a patched page.
+  RB-W1's other bluetoothd statements come from strings, which lie outside the patched pages, so they stand.
 - **Boot-args** (`bt_pcie_srs=1 bt-transport-override=0`, read by Apple's bluetoothd, 0x10014c3bc; `BlueTool` reads only the second).
   Both write one global (0x100b1b1d0), so the order matters: srs first, override last, ends with transport 0 (USB). Every
   token needs its `=`: a bare name crashes bluetoothd (`strchr` returns NULL). `bt_pcie_srs=1` builds the BTChip object as id 0x1388
@@ -165,12 +167,22 @@ A-MSDU bounds and the REASSOC removal were confirmed. Findings:
    tiny use-after-free window (`AirportMtkBtPatcher.cpp:427-452, 571-573`); a HID/CDC payload starting `0b 20` or `41 20` triggers one bogus request.
 2. Medium, unverified: if a batch RX enqueue fails after partly consuming packets, the per-packet fallback enqueues and frees them twice
    (`MtkAwdlInterface.cpp:1898-1923`).
-3. Low–medium: synchronous TX pump in RX processing (en0 latency during AirDrop); reentrancy is guarded.
+3. Low–medium: synchronous TX pump in RX processing (Wi-Fi latency during AirDrop); reentrancy is guarded.
 4. Low: RX batch may wait until the next AWDL RX or teardown. Low, unverified: `getHE_CAPABILITY` → unsupported.
+
+How to recognise findings 1 and 2 in the test (triggers from the code; the panic texts are expectations, not observations):
+
+| Finding | Trigger | What the owner would see | Evidence to collect |
+|---|---|---|---|
+| RX batch double free | AWDL receive under load (iPhone → Mac AirDrop), `enqueuePackets` returns an error **after** consuming some packets. The header comment in the tree says it consumes nothing on error (`IOSkywalkPacketView.h:36-38`), so this needs that contract to be wrong | partial consumption: panic, likely in IOSkywalkFamily or the kernel's packet memory, possibly a little later than the transfer. No consumption: no panic, the transfer stalls or loses data | ioreg on `MtkAWDLInterface`: `MtkAwdlRxErrorStage = "enq"` and `MtkAwdlIPv6RxError` ≠ 0 (set only when packets were dropped); panic backtrace with AirportMtkWlan |
+| USB use-after-free | a class-OUT control request on **any** USB device that completes asynchronously and frees its buffer before the hook's `complete()` (`AirportMtkBtPatcher.cpp:571-573`) | sudden panic (page fault or zone corruption), not tied to Wi-Fi, no log line first | panic backtrace with AirportMtkBtPatcher and IOUSBHostFamily; which USB device was in use |
+| Bogus USB request | a class-OUT payload starting `0b 20` or `41 20` before the first BT random address is set | one 9-byte request on that device, which may ignore it or fail; no panic expected | log `[PATCH] Sent 0x2005 before …` (also printed once per HCI reset for the real controller, so not proof) |
+
+Wi-Fi interface name: no code in B depends on "en0"; the four hits in the tree are comments. On this machine Wi-Fi is en1 (en0 is Ethernet).
 
 Correction from the review: PR #42 is **not** an over-read fix on this tree; it adds SNAP and length sanity checks, and without
 it a mis-detected offset passes a corrupt frame to net80211 (not reviewed).
 Conditions: never co-load BlueToolFixup, MtkWirelessBT or MtkWirelessWifi with B; fallback args ready (`-mtknoawdl`,
-`-smbtcompatoff`, `amtk_awdl_amsdu=0`); only keyboard and mouse on USB; confirm en0 works before AirDrop.
+`-smbtcompatoff`, `amtk_awdl_amsdu=0`); only keyboard and mouse on USB; confirm Wi-Fi (en1 on this machine) works before AirDrop.
 Not verified: IOSkywalk enqueue semantics, IO80211Family's handling of the unsupported returns, installer scripts, firmware blobs,
 v2.3.5 outside the diff.
