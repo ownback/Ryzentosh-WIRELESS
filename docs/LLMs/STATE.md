@@ -2,20 +2,27 @@
 
 Updated: 2026-12-01 (W2 #5 and W3 #6) by the Project Lead (claude-opus-5-5/high). The research state is on PR #17.
 
-## In progress: W2 (#5)
-- Branch `feat/w2-io80211-abi`: ABI table, generated headers, layout check (20 classes, 4,891 slots, 0 mismatches), guard with host tests, skeleton kext that builds. Nothing loaded.
-- Fable review of 7398506: CHANGES REQUESTED, fixed. Delta re-review of af2499e: **APPROVE WITH CONDITIONS**; its seven findings are fixed or worded down (isCommandProhibited evidence names the interface hop, decline line names the fact, symbol check asserts the listed four, RZWUnverified limit stated).
+## Now (read this first)
+- **Merged:** #18 W2 (squash ec3dd95), #19 W3 chip layer (squash dc5289c). Nothing has been loaded or booted.
+- **In flight:** #21, branch `feat/w3-bringup` (register map, bring-up sequence, reset coordinator, symbol check tests). Fable approved e041515; it was rebased tree-identically onto main, then two low findings were fixed (delta pass). The Orchestrator merges; send them the squash message.
+- **Next, in this order:** (1) `tools/ci.sh` plus a workflow step in its own small PR: build, host tests under ASan/UBSan, symbol check only with a KDK, else print "skipped" (CI today is only privacy, SPDX and plist checks). (2) Pause at a checkpoint. The next host-testable step would be the TX ring and DMA memory on a simulated device; **tell the Orchestrator before starting anything large** (weekly budget).
+- **Blockers:** none for the above. Hardware steps wait for the Orchestrator and the owner. #5 stays open for kmutil validation; #20 is the first-boot checklist; #17 (research) is still a draft; the iPhone pairing attempt is with the Orchestrator.
+- **How to check:** `make all` (needs SDK and KDK), `make abi-fresh`. Local scripts and sources are in gitignored `temp/` (`mut.py`, `mutb.py` mutations, `mt76-v6.18/` ISC sources) and may be missing in a fresh checkout.
+- **Models:** Lead claude-opus-5-5 (effort high by brief); reviews claude-fable-5-2. Six Fable passes since the last compaction used about 520k tokens, so keep reviews to deltas.
+
+## W2 (#5), merged; what stays open
+- ABI table, generated headers, layout check (20 classes, 4,891 slots, 0 mismatches), guard with host tests, skeleton kext. Reviews: 7398506 CHANGES REQUESTED, af2499e APPROVE WITH CONDITIONS, 162ef07 APPROVE.
 - Link, OpenCore path: **passes** offline (TestKextInject from OpenCorePkg ebea824 on a copy of the boot KC, copies and output deleted; the recorded slot output is in PR #18). It matches the log's symbol addresses in all 441 externally bound slots of `RyzentoshWLANController`; the four reserved slots hold the addresses of IONetworkController's outputStart, setInputPacketPollingEnable, pollInputPackets, networkInterfaceNotification. Nothing was booted.
 - The negative control proves little: OpenCore resolves an unknown symbol to 0 and failed only because the bogus import was a call target (RIP overflow). A missing data-only import would inject with a null slot, so **`make symbols` is the only guard for that**. The tool's exit code is 255 in both runs (unrelated quirk patches), so the kext line is the result.
 - Link, kmutil path: **not proven.** `kmutil create` on the copies stops before linking ("No binaries or codeless kexts were provided", or an unrelated Apple dependency with a repository search); cause not established. The kext ships by OpenCore injection, so this only matters for an aux-KC install.
 - Open: `kmod_info.reference_list` as the source of the Family UUIDs is unverified for an injected kext on 25G241. It fails closed: first boot would log "missing facts (com.apple.iokit.IO80211Family)".
 - Open: `kern.uuid` before our probe is inferred (ADR-0001 amendment, proposed until the first boot).
-- Plan additions: `docs/LLMs/PLAN-W3-W6.md`. Next: merge after the Orchestrator's word; W3 drafts on `feat/w3-chip-host`.
+- Plan additions: `docs/LLMs/PLAN-W3-W6.md`.
 
 ## In progress: W3 (#6), host parts only
-- Branch `feat/w3-chip-host` off W2's head, draft PR, not to be merged before W2. Nothing here touches hardware or is called by the controller yet.
-- Done with host tests under ASan/UBSan: `src/chip/firmware` (patch and RAM image parser; the local MT7922 images parse: 1 and 6 chunks), `src/chip/mcu` (command headers, event routing, results), `src/chip/dma` (RX ring: a slot is never posted empty, so failing allocation can't stall it, R7), `src/wlan/mac` (RX descriptor, one counter per refusal reason, R7).
-- Second draft, branch `feat/w3-bringup` on top: register map, bring-up sequence (ownership, Wi-Fi reset, patch and RAM download, ready) and reset coordinator, run against a simulated chip with a fault, removal or cancel at every step, from a fresh and from a running chip, and at each time limit. Only the Wi-Fi subsystem is reset: the chip-wide reset that Bluetooth would feel doesn't exist; after 3 failed attempts or 5 resets in 60 s Wi-Fi stays down.
+- Nothing here touches hardware or is called by the controller yet.
+- #19, host tests under ASan/UBSan: `src/chip/firmware` (patch and RAM image parser; the local MT7922 images parse: 1 and 6 chunks), `src/chip/mcu` (command headers, event routing, results), `src/chip/dma` (RX ring: a slot is never posted empty, so failing allocation can't stall it, R7), `src/wlan/mac` (RX descriptor, one counter per refusal reason, R7).
+- #21: register map, bring-up sequence (ownership, Wi-Fi reset, patch and RAM download, ready) and reset coordinator, run against a simulated chip with a fault, removal or cancel at every step, from a fresh and from a running chip, and at each time limit. Only the Wi-Fi subsystem is reset: the chip-wide reset that Bluetooth would feel doesn't exist; after 3 failed attempts or 5 resets in 60 s Wi-Fi stays down.
 - The `ChipAccess` implementation (BAR 0, windows, rings, interrupts, stopping DMA) **needs hardware**.
 - Kernel-side pieces still missing: PCIe mapping and interrupts, DMA memory, WFDMA register setup, TX ring. TX buffers need the same 4 GB limit.
 - **Needs hardware:** how long a direct channel switch takes on our chip (R2). The ROC grant takes a median 139 ms; "about 9 ms" for a direct switch is a third party's claim. The W6 design stays open until it is measured.
@@ -26,7 +33,7 @@ Updated: 2026-12-01 (W2 #5 and W3 #6) by the Project Lead (claude-opus-5-5/high)
 Issue #20: `make symbols` on the exact binary (the only guard against a missing data-only import), OpenCore log, guard line, `kmod_info.reference_list` as the Family UUID source (fails closed), `kern.uuid` set before the probe.
 
 ## Phase
-W2 in review, W3 host parts drafted. No kext has been loaded.
+W2 merged, W3 host parts in review. No kext has been loaded.
 
 ## Done
 - RB-W1 findings: `docs/LLMs/re/RB-W1-wireless-architecture.md` (Apple's AppleBCMWLANCoreMac model from the 25G241 KDK, candidate comparison, root causes of the gaps, license facts).
@@ -42,12 +49,5 @@ W2 in review, W3 host parts drafted. No kext has been loaded.
 - Bluetooth: bluetoothd drives the controller from user space (USB user clients), so a kext can't sit in the HCI path; Apple-VSC emulation would need more bluetoothd patches or a proxy device (outside the owner's exception → W8 ends in an owner decision).
 - owl (seemoo-lab): the Orchestrator lifted it on 2026-11-27. Its 34 GPL-3.0-or-later project files can be copied per file (marker `.RYZENTOSH-COPY-PER-FILE`); the vendored files keep their own terms.
 
-## In flight
-- Docs alignment with the owner's layout decisions (one repo = one kext; AIR merged; GPU/CPU/PLATFORM/ACPI split): README, CLAUDE.md, BRIEF, the repo description.
-- Issues filed: W2 #5, W3 #6, W4 #7, W5 #8, W6 #9, W7 #10, W8 #11, W9 #12, W10 #13, W11 #14.
-
-## Next step
-W2 (#5, ABI headers + guard) starts only when the Orchestrator launches it. Owner tests T1–T3 are optional; the Orchestrator offers them and relays results.
-
-## Blockers
-None. ADR-0001 was accepted on 2026-11-27 (option C confirmed by the owner via the Orchestrator).
+## Issues
+W2 #5, W3 #6, W4 #7, W5 #8, W6 #9, W7 #10, W8 #11, W9 #12, W10 #13, W11 #14, first boot #20.
