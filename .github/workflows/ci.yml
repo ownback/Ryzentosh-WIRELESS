@@ -25,6 +25,7 @@ jobs:
           [ -z "$missing" ] || { echo "Missing SPDX header:"; echo "$missing"; exit 1; }
       - name: Plist lint
         run: git ls-files '*.plist' | xargs -I{} plutil -lint {} || true
-      - name: Build and test (when the repo has a build)
+      - name: Build and host tests
         run: |
-          if [ -x tools/ci.sh ]; then tools/ci.sh; else echo "no tools/ci.sh yet"; fi
+          xcodebuild -version; xcrun --sdk macosx --show-sdk-version; clang++ --version | head -1
+          tools/ci.sh
