@@ -52,7 +52,7 @@ reports that all match 25G241.
 
 ## 4. What was checked for B
 
-- **#44 read in full by the Lead**; independent fable-5-2 review: section 10. `#42` dropped: base
+- **#44 read in full by the Lead**; independent fable-5-2 review: section 11. `#42` dropped: base
   `9bc7ad0`, GitHub reports CONFLICTING; `mwx_split_msdu_offset` (`MtkMwx.cpp:8242`) now requires `size >= offset+14` and
   length ≤ available, so the over-read isn't reachable. Its SNAP check is the only part missing.
 - **bluetoothd 25G241** (`sha256 ceebf25e…`, x86_64): the 3 patterns of v2.3.5 and the 2 of #44 each occur exactly once,
@@ -127,6 +127,26 @@ rewrites the **HCI commands** (control transfers) on the way (`AirportMtkBtPatch
 events or data (interrupt and bulk pipes). So command-side translation is possible from a kext, at the price of a global
 USB hook. W8 should count this as an option; it still needs the owner's decision.
 
-## 10. Independent review (claude-fable-5-2)
+## 10. Open 1.1.3 defect: download collapse (seen once, 2026-12-01)
+
+Reported by the Orchestrator (control plane, local logs), boot 07:51, ch 52/80 MHz, Tx 867: at about 08:19 downloads fell to
+11–55 KB/s with normal pings (0–2 % loss); en1 showed 7,040 input errors of about 162k packets (4 %). Cycling Wi-Fi power
+restored 12.7 MB/s at once. One occurrence; **cause not shown to be the driver**, nothing captured.
+Counters read from ioreg afterwards (08:3x, same boot): `RxFillFail` 297, `RxWrongBSS` about 9,170, `RxIRQRescues` 35, no
+MCU timeouts, DMA stalls, resets, deaf-RX or SER events.
+
+Hypotheses (from the source at the v1.1.3 tag, `424f976`, none tested):
+- H1: a stale receive-side state per peer or TID (BA reorder window, A-MSDU identity, keys). It fits "TCP is starved, pings are
+  fine, a link cycle fixes it". No code proof here; upstream AirportMtkWlan changed exactly these parts later (#30 RX WTBL BA,
+  #35 per-TID A-MSDU), so B carries the later code and 1.1.3 may not.
+- H2: missed RX interrupts. `mwx_dma_timeo` drains pending rings only every 2 s (`MtkMwx.cpp:6860-6876`) and counts them as
+  `RxIRQRescues` (35 on this boot). Weak: pings stayed normal.
+- H3: RF or AP side (4 % errors, DFS channel): not excluded; no packet capture.
+Only 297 of the 7,040 errors match `if_ierrors++` at `MtkMwx.cpp:2514`, so most come from elsewhere (not traced).
+
+**Added test criteria for B, C′ and D:** download speed after ≥30 min of uptime with the link busy, en1 `Ierrs`/`Ipkts` at the
+start and end, `MTKWiFiRx*` counters (or B's equivalents), and no Wi-Fi power cycle during the run. The same for 1.1.3 as baseline.
+
+## 11. Independent review (claude-fable-5-2)
 
 _Pending: filled in when the review arrives._

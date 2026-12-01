@@ -4,7 +4,8 @@ Updated: 2026-12-01 ~08:40 by the Project Lead for WIRELESS#16 (claude-opus-5-5/
 
 ## In progress (WIRELESS#16, ownback/Ryzentosh#2)
 - RB-W2 written: `docs/LLMs/re/RB-W2-airportmtk-reevaluation.md`. Candidate B = AirportMtkWlan PR #44 head a6e9098 (no #42), built and hashed; kext set in the gitignored `temp/kextset/B`. Verdict sent to the Orchestrator. ADR-0002 (proposed, recommends option 3: keep ADR-0001, interim kexts) waits for the owner.
-- Fable-5-2 review of #44 in flight; its result goes into RB-W2 §10.
+- Fable-5-2 review of #44 in flight; its result goes into RB-W2 §11.
+- Open 1.1.3 defect (one occurrence, cause unknown): download collapse after ~28 min, RB-W2 §10; add "speed after 30+ min, en1 Ierrs" to every test.
 - Nothing measured. Test plan: T1 (AP on ch 44, 1.1.3, no reboot), then B, then D. W2–W11 on hold.
 
 
