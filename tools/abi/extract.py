@@ -9,6 +9,8 @@ import sys
 
 from macho_abi import Image, MachOError
 
+# Implementers whose metaclass symbols are stripped. check_hint() proves each one.
+HINTS = {"AppleBCMWLANProximityInterface": "IO80211AWDLProtocol"}
 PURE = "___cxa_pure_virtual"
 KEXTS = ("IO80211Family", "IOSkywalkFamily")
 # Apple's own driver overrides every pure method, so its vtables name the pure slots.
@@ -66,17 +68,42 @@ def pure_name(cls, index, vtables, supers):
     return found.pop() if found else None
 
 
+def check_hint(slots, parent, cls):
+    """A subclass's vtable repeats or overrides every parent slot, in order."""
+    if len(slots) < len(parent):
+        raise MachOError(cls + " is smaller than its hinted parent")
+    own = re.compile(r"__ZNK?%d%s" % (len(cls), cls))
+    shared = 0
+    for mine, theirs in zip(slots, parent):
+        if mine == theirs:
+            shared += 1
+        elif not own.match(mine):
+            raise MachOError("%s doesn't derive from its hinted parent (%s)" % (cls, mine))
+        elif theirs != PURE and rename(mine, "x").split("E", 1)[0] != rename(theirs, "x").split("E", 1)[0] \
+                and "D1Ev" not in mine and "D0Ev" not in mine:
+            raise MachOError("%s overrides %s with %s" % (cls, theirs, mine))
+    if shared < len(parent) // 2:
+        raise MachOError(cls + " shares too few slots with its hinted parent")
+
+
 def build_table(images, build):
     vtables, supers, sizes, owner = {}, {}, {}, {}
     for kext, image in images.items():
         for cls in class_names(image):
-            slots, meta = image.vtable(cls), image.meta(cls)
-            if meta is None:
+            supercls, meta = image.superclass(cls), image.meta(cls)
+            if supercls is None and cls in HINTS:
+                supercls = HINTS[cls]
+                check_hint(image.vtable(cls), vtables[supercls], cls)
+            if supercls is None:
                 continue  # not an OSObject class
-            vtables[cls], owner[cls] = slots, kext
-            supers[cls], sizes[cls] = meta
+            if meta is not None and meta[0] != supercls:
+                raise MachOError("two superclasses for " + cls)
+            vtables[cls], owner[cls], supers[cls] = image.vtable(cls), kext, supercls
+            sizes[cls] = meta[1] if meta else None
     table = {"build": build, "uuids": {k: images[k].uuid for k in KEXTS}, "classes": {}}
     for cls in CLASSES:
+        if sizes[cls] is None:
+            raise MachOError("no size for " + cls)
         slots = list(vtables[cls])
         parent = table["classes"].get(supers[cls])
         base = expand(table, supers[cls]) if parent else []

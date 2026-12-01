@@ -155,6 +155,11 @@ class Image:
             raise MachOError("can't decode the metaclass constructor of " + cls)
         return supercls, size
 
+    def superclass(self, cls):
+        """Superclass from the class's static superClass pointer (also for classes without a ctor symbol)."""
+        slot = self.by_name.get(mangled("__ZN", cls) + "10superClassE")
+        return self._metaclass_at(slot) if slot is not None else None
+
     def _metaclass_at(self, slot):
         target = self.pointer(slot)
         if target is None:

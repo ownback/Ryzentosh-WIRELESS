@@ -1,0 +1,9 @@
+{
+ "_comment": "Slots whose public SDK name differs from the KDK's: private methods in reserved slots. Matched by check_layout.py.",
+ "IONetworkController": {
+  "325": "outputStart",
+  "326": "setInputPacketPollingEnable",
+  "327": "pollInputPackets",
+  "328": "networkInterfaceNotification"
+ }
+}
