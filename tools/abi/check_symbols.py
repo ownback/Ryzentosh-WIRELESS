@@ -50,6 +50,16 @@ def reserved(path):
         return set(json.load(handle)["_symbols"])
 
 
+def verdict(missing, listed):
+    """Exactly the listed symbols may be missing. Returns report lines and whether it holds."""
+    lines = ["unresolved: " + s for s in sorted(missing - listed)]
+    lines += ["listed but not unresolved: " + s for s in sorted(listed - missing)]
+    if not lines:
+        lines = ["%d reserved-slot symbols unresolved as listed, 0 unexpected" % len(listed)]
+        return lines, True
+    return lines + ["FAILED: don't ship this kext"], False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kext")
@@ -62,16 +72,9 @@ def main():
     for library in info["OSBundleLibraries"]:
         known |= exports(args.kdk, library)
     binary = os.path.join(args.kext, "Contents/MacOS", info["CFBundleExecutable"])
-    missing = {line.split()[-1] for line in nm(binary, "-u")} - known
-    listed = reserved(args.private)
-    private = missing & listed
-    unexpected = sorted(missing - private)
-    for symbol in unexpected:
-        print("unresolved:", symbol)
-    for symbol in sorted(listed - missing):
-        print("listed but not unresolved:", symbol)
-    print("%d reserved-slot symbols unresolved as listed, %d unexpected" % (len(private), len(unexpected)))
-    sys.exit(1 if unexpected or private != listed else 0)
+    lines, good = verdict({line.split()[-1] for line in nm(binary, "-u")} - known, reserved(args.private))
+    print("\n".join(lines))
+    sys.exit(0 if good else 1)
 
 
 if __name__ == "__main__":

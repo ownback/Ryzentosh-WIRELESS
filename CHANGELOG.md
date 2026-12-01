@@ -11,3 +11,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Release stages: researc
 - 2026-12-01: W2: 25G241 IO80211/IOSkywalk ABI table, generated headers, layout check, ABI guard and skeleton kext (WIRELESS#5).
 - 2026-12-01: W2 review fixes; plan additions for W3–W7; ADR-0001 amendment proposed (kernel UUID as the guard key).
 - 2026-12-01: W3 host parts (draft): firmware image parser, MCU command encoder and event matcher, RX ring, RX descriptor parser with refusal counters (WIRELESS#6).
+- 2026-12-01: W3 bring-up sequence, register map and reset coordinator against a simulated chip (draft, WIRELESS#6); negative tests for the symbol check (WIRELESS#20).

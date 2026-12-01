@@ -30,12 +30,13 @@ struct DmaDescriptor {
 static_assert(sizeof(DmaDescriptor) == 16, "hardware layout");
 
 // The chip gets 32-bit DMA addresses (mt7921/pci.c sets a 32-bit mask). Memory that reaches
-// 4 GB is refused here, whatever the caller's allocator promised.
+// 4 GB is refused here, whatever the caller's allocator promised; so is address 0, which is
+// an address nobody set.
 constexpr uint64_t kDmaEnd = 1ull << 32;
 
 constexpr bool dmaReachable(uint64_t address, uint64_t size)
 {
-    return size && size <= kDmaEnd && address <= kDmaEnd - size;
+    return address && size && size <= kDmaEnd && address <= kDmaEnd - size;
 }
 
 struct RxBuffer {

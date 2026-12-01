@@ -388,8 +388,11 @@ static void testRing()
     RxSegment segment;
     CHECK(ring.take(&segment) == RxResult::Broken && !ring.fill());
     CHECK(!ring.setUp(descriptors, kBase, buffers, 1, kSize, &pool) && !ring.setUp(descriptors, kBase, buffers, 8, 0x4000, &pool));
-    for (uint64_t base : {kBase + 1, uint64_t(1) << 32, ~uint64_t(0), ~uint64_t(0) - 1000}) // descriptors the chip can't reach
+    for (uint64_t base : {kBase + 1, uint64_t(1) << 32, ~uint64_t(0), ~uint64_t(0) - 1000, uint64_t(0)}) { // the chip can't reach them
+        std::memset(descriptors, 0x5a, sizeof(descriptors));
         CHECK(!ring.setUp(descriptors, base, buffers, kCount, kSize, &pool) && ring.take(&segment) == RxResult::Broken);
+        CHECK(ring.baseAddress() == 0 && descriptors[0].control == 0x5a5a5a5a); // untouched
+    }
     CHECK(ring.setUp(descriptors, kBase, buffers, kCount, kSize, &pool) && ring.baseAddress() == kBase);
     CHECK(!ring.setUp(descriptors, kBase, buffers, kCount, kSize, &pool)); // only once
     CHECK(ring.take(&segment) == RxResult::Empty);
@@ -397,12 +400,12 @@ static void testRing()
     CHECK(!ring.fill() && ring.posted() == 0 && ring.counters().refillFailed == 1);
     pool.fail = false;
     const uint64_t goodBase = pool.base;
-    for (uint64_t base : {uint64_t(1) << 32, uint64_t(1) << 36, (uint64_t(1) << 32) - kSize - 0x1000 + 1}) {
+    for (uint64_t base : {uint64_t(1) << 32, uint64_t(1) << 36, (uint64_t(1) << 32) - kSize - 0x1000 + 1, ~uint64_t(0) - 0xfff}) {
         pool.base = base; // the first fill refuses them too
         CHECK(!ring.fill() && ring.posted() == 0 && pool.live.empty());
     }
     pool.base = goodBase;
-    CHECK(ring.counters().refillFailed == 4);
+    CHECK(ring.counters().refillFailed == 5);
     CHECK(ring.fill() && ring.posted() == kCount - 1 && ring.cpuIndex() == kCount - 1 && ring.fill());
     CHECK(descriptors[0].control == kSize << 16 && descriptors[0].buffer1 == 0);
     CHECK(descriptors[0].buffer0 == static_cast<uint32_t>(buffers[0].address));
@@ -417,7 +420,7 @@ static void testRing()
         descriptors[device].control = kDone | length << 16 | flags;
         device = (device + 1) % kCount;
     };
-    uint64_t frames = 0, failed = 4, dropped = 0, bad = 0;
+    uint64_t frames = 0, failed = 5, dropped = 0, bad = 0;
     std::mt19937 random(3);
     for (int round = 0; round < 20000; ++round) {
         pool.fail = random() % 3 == 0 || (round > 5000 && round < 9000); // also one long outage
