@@ -5,7 +5,9 @@ Updated: 2026-12-01 (W2, issue #5) by the Project Lead (claude-opus-5-5/high). T
 ## In progress: W2 (#5)
 - Branch `feat/w2-io80211-abi`: ABI table, generated headers, layout check (20 classes, 4,891 slots, 0 mismatches), guard with host tests, skeleton kext that builds. Nothing loaded.
 - Fable review of 7398506: CHANGES REQUESTED; its findings are fixed (isCommandProhibited is a 32-bit status, evidence names function/address/receiver, kernel UUID instead of kern.osversion, pure slots compared by name, symbol check, RZWUnverified closed). **Not re-reviewed yet.**
-- Open: (1) full link (`kmutil create`, OpenCore) not run: the guard hook refuses commands naming `/System` kernel collections; needs the Orchestrator. (2) `_RESERVEDIONetworkController2..5` aren't exported; patching unproven (W3 entry gate). (3) `kern.uuid` being set before our probe is inferred; KDK and live UUID are equal.
+- Link, OpenCore path: **passes** offline (TestKextInject from OpenCorePkg ebea824 on a copy of the boot KC, copies deleted). All 441 externally bound slots of `RyzentoshWLANController` hold the linker's addresses; the four reserved ones point at IONetworkController's outputStart, setInputPacketPollingEnable, pollInputPackets, networkInterfaceNotification. Negative control (one bogus import) fails. The tool's exit code is 255 in both runs because unrelated quirk patches don't apply, so the kext line is the result. Nothing was booted.
+- Link, kmutil path: **not proven.** `kmutil create` on the copies stops before linking ("No binaries or codeless kexts were provided", or an unrelated Apple dependency with a repository search); cause not established. The kext ships by OpenCore injection, so this only matters for an aux-KC install.
+- Open: `kern.uuid` before our probe is inferred (ADR-0001 amendment, proposed until the first boot).
 - Plan additions: `docs/LLMs/PLAN-W3-W6.md`. Next: re-review, then W3.
 
 ## Phase

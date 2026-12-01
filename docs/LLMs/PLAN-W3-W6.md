@@ -4,7 +4,7 @@ Evidence: RB-W2 §14–§16 (PR #17). R1–R8 are its requirements. [o] observed
 
 | Issue | Add | Why | Proof required |
 |---|---|---|---|
-| W3 (#6) | Entry gate: full link of the W2 skeleton on both link paths (kmutil, OpenCore), by the Orchestrator | four reserved-slot symbols aren't exported by 25G241 [o]; patching them is unproven | both links succeed, or W2 changes |
+| W3 (#6) | Entry gate met for OpenCore injection: the W2 skeleton links offline and the four reserved slots are patched to the parent's methods [o]. kmutil path unproven | the kext ships by injection | first boot |
 | W3 | Separate counters: refill failure, refused RX frame by reason (R7). Refill failure must retry and never stall the ring | 1.1.3's `RxFillFail` mixes refused frames and DMA drops; real refill errors are only printed [r] | host tests of the parser and ring with injected allocation failure |
 | W3 | Channel-move research: which MCU path moves the radio and how fast (R2) | ROC grant takes a median 139 ms (134–159, n = 29) with 1.1.3's request [o]; a third party claims about 9 ms for a direct switch, not measured by us | measured move time on our hardware before the W6 design is fixed |
 | W4 (#7) | RX filter closed to other networks by default (R8); `getLogger`/`getFaultReporterFromDriver` null handling in the Family | the AWDL filter lets other networks' frames in [r] | host test of the filter policy; RE note |
