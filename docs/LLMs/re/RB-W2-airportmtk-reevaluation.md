@@ -59,12 +59,19 @@ reports that all match 25G241.
   none crosses a page, and each sits in the function its name says (log/pref strings next to the site: "extended scans"
   0x10040c4c6, "Scan With New Vsc" 0x10040f5d7, "Enhanced Connections" 0x10040ff5e and "V2" 0x1004101d5). The
   MtkLoadRomPatch pattern occurs once. `BlueTool` has the skip-firmware path string.
-- **Boot-args** (`bt_pcie_srs=1 bt-transport-override=0`, read by Apple's bluetoothd, 0x10014c3bc; `BlueTool` also reads
-  the second). Both write one global (0x100b1b1d0), so the order matters: srs first, override last, ends with transport 0
-  (USB). `bt_pcie_srs=1` builds the BTChip object as SRS_7923 (0x1388) instead of id 1. **The benefit is unproven**:
-  the ext-adv capability (vtable 0x918) returns 1 for all chips. Upstream's MT7922 author reports success with them (#36,
-  #43), one MT7922 reporter no improvement (#43). Kept as a test-only assumption. `-mtkawdl` isn't needed
-  (`AirportItlwmV2.cpp` reads it without effect in the Tahoe build).
+- **The bluetoothd we read is not pristine.** Reading `/usr/sbin/bluetoothd` on the running system returns pages that the
+  loaded kexts patched in memory (the file's sha256 `ceebf25e…`, also quoted in RB-W1, is therefore **not** Apple's). Checked against
+  the embedded CodeDirectory: 7 of 2885 x86_64 pages mismatch (0x1000e9000, 0x1001e3000, 0x1001fa000, 0x10033a000, 0x10033b000,
+  0x100379000, 0x100510000), 1 of 76 in BlueTool (0x100034000). The arm64e slice is clean. All 5 pattern sites, the boot-arg
+  parsers and the BAM table are on clean pages. The BAM *lookup* code (0x1000e9926) is on a patched page.
+- **Boot-args** (`bt_pcie_srs=1 bt-transport-override=0`, read by Apple's bluetoothd, 0x10014c3bc; `BlueTool` reads only the second).
+  Both write one global (0x100b1b1d0), so the order matters: srs first, override last, ends with transport 0 (USB). Every
+  token needs its `=`: a bare name crashes bluetoothd (`strchr` returns NULL). `bt_pcie_srs=1` builds the BTChip object as id 0x1388
+  (SRS_7923); without it the fallback id is 1. **Effect:** the "extended advertisingsets" capability (vtable slot 0x918 →
+  0x10033a6ec) is patched today to return 1 for every chip. What is left of the original code returns true for ids 19–25,
+  2001–3999, 5000–5999 and 6000, and false for 1 and for 4000 (SRS_7922). The overwritten bytes fit `mov 0x334(%rdi),%ecx`.
+  B has no such patch, so by code the arg is needed under B and D for extended advertising sets. **Inferred, not measured**;
+  one MT7922 reporter saw no improvement (#43), the PR author reports success (#36, #43). `-mtkawdl` isn't needed.
 - **Host tests**: 41/41 Python tests + `tests/scan` pass on this Mac (the log-grabber test was not run on purpose).
 - **Risk accepted for a supervised boot:** the patcher hooks `IOUSBHostDevice::deviceRequest` for class-OUT requests of
   **all** USB devices and `_cs_validate_page`; it rewrites IORegistry VID:PID of `0489:e0e2` to `13d3:3568`.
@@ -142,11 +149,28 @@ Hypotheses (from the source at the v1.1.3 tag, `424f976`, none tested):
 - H2: missed RX interrupts. `mwx_dma_timeo` drains pending rings only every 2 s (`MtkMwx.cpp:6860-6876`) and counts them as
   `RxIRQRescues` (35 on this boot). Weak: pings stayed normal.
 - H3: RF or AP side (4 % errors, DFS channel): not excluded; no packet capture.
-Only 297 of the 7,040 errors match `if_ierrors++` at `MtkMwx.cpp:2514`, so most come from elsewhere (not traced).
+Only 297 of the 7,040 errors can be the driver's `if_ierrors++` at `MtkMwx.cpp:2514`; the rest most likely come from net80211's
+`inputErrors++` on the `err` paths (`ieee80211_input.c:847` and others). Which path is not traced.
 
 **Added test criteria for B, C′ and D:** download speed after ≥30 min of uptime with the link busy, en1 `Ierrs`/`Ipkts` at the
 start and end, `MTKWiFiRx*` counters (or B's equivalents), and no Wi-Fi power cycle during the run. The same for 1.1.3 as baseline.
 
 ## 11. Independent review (claude-fable-5-2)
 
-_Pending: filled in when the review arrives._
+**GO with conditions** for one supervised boot with the USB fallback (source and disassembly reading only, nothing run on
+hardware, code of #44 plus the BT patcher). No proven panic in the #44 diff, nothing malicious found. The Lead's claims on DFS, the
+A-MSDU bounds and the REASSOC removal were confirmed. Findings:
+
+1. Medium, already in v2.3.5: the USB class-OUT hook covers every USB device; `prepare()`/`complete()` around an async request leaves a
+   tiny use-after-free window (`AirportMtkBtPatcher.cpp:427-452, 571-573`); a HID/CDC payload starting `0b 20` or `41 20` triggers one bogus request.
+2. Medium, unverified: if a batch RX enqueue fails after partly consuming packets, the per-packet fallback enqueues and frees them twice
+   (`MtkAwdlInterface.cpp:1898-1923`).
+3. Low–medium: synchronous TX pump in RX processing (en0 latency during AirDrop); reentrancy is guarded.
+4. Low: RX batch may wait until the next AWDL RX or teardown. Low, unverified: `getHE_CAPABILITY` → unsupported.
+
+Correction from the review: PR #42 is **not** an over-read fix on this tree; it adds SNAP and length sanity checks, and without
+it a mis-detected offset passes a corrupt frame to net80211 (not reviewed).
+Conditions: never co-load BlueToolFixup, MtkWirelessBT or MtkWirelessWifi with B; fallback args ready (`-mtknoawdl`,
+`-smbtcompatoff`, `amtk_awdl_amsdu=0`); only keyboard and mouse on USB; confirm en0 works before AirDrop.
+Not verified: IOSkywalk enqueue semantics, IO80211Family's handling of the unsupported returns, installer scripts, firmware blobs,
+v2.3.5 outside the diff.

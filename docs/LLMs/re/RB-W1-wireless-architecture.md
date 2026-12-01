@@ -36,7 +36,7 @@ Author: Project Lead, claude-opus-5-5/high, 2026-11-27. Status: research finding
 |---|---|---|
 | KDK 25G241 `IO80211Family.kext` | 1200.13.1, UUID 4184F404-9547-3499-A311-C1920829EA25 (loaded) | `nm -C` class and symbol lists, `strings` |
 | KDK 25G241 `AppleBCMWLANCoreMac.kext`, `AppleBCMWLANBusInterfacePCIe.kext`, `IOSkywalkFamily.kext` | 25G241 KDK | the same; `Info.plist` |
-| `/usr/sbin/bluetoothd` | 25G241, sha256 prefix `ceebf25e5f995444` | `strings` only |
+| `/usr/sbin/bluetoothd` | 25G241, sha256 prefix `ceebf25e5f995444` (read on the running system: contains in-memory patches, see RB-W2 §4; not a pristine hash) | `strings` only |
 | MtkWireless (Dino-VN) | commit `424f976` (2026-11-25, VERSION 1.1.3), study-only clone in the control plane's `repositories/MtkWireless` (marker added 2026-11-27) | source reading, docs |
 | AirportMtkWlan (Arxusion) | commit `9bc7ad0` (v2.3.2 tree; the rejected release was 2.3.3) | source and CREDITS reading |
 | WTLWireless | `734ca92` (0.15.5) | NOTICE, docs, file headers |
