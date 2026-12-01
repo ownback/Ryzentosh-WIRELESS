@@ -43,9 +43,9 @@ bool classSize(void *, const char *name, uint32_t *size)
 
 } // namespace
 
-Result checkKernel()
+Result checkKernel(char (&kernelUuid)[40])
 {
-    char kernelUuid[40] = {};
+    bzero(kernelUuid, sizeof(kernelUuid));
     size_t length = sizeof(kernelUuid) - 1;
     if (sysctlbyname("kern.uuid", kernelUuid, &length, nullptr, 0) != 0)
         return {Verdict::MissingFacts, "kern.uuid"};

@@ -11,9 +11,9 @@
  ],
  "__ZN17IO80211Controller19isCommandProhibitedEi": {
   "type": "IOReturn",
-  "site": "IO80211Family apple80211getSSID at 0xdf69a; AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore19isCommandProhibitedEi at 0xa4156",
-  "receiver": "IO80211Controller (via AppleBCMWLANCore)",
-  "evidence": "0 means allowed. The caller tests all of eax and returns it as the ioctl result; the implementation returns 0x3a or tail-calls isRejectingCommands, which returns 0xe0821801, 0xe0821802, 0xe0823802"
+  "site": "IO80211Family __ZN23IO80211SkywalkInterface19isCommandProhibitedEi at 0x176be2 (movq 0xc50) and 0x176bf4 (jmpq); AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore19isCommandProhibitedEi at 0xa4156",
+  "receiver": "IO80211Controller, from IO80211SkywalkInterface::getController at 0x176bd9",
+  "evidence": "0 means allowed. The interface method tail-jumps here, so eax passes through unchanged; its caller apple80211getSSID (call at 0xdf69a, receiver IO80211SkywalkInterface, not the controller) tests all of eax and returns it as the ioctl result. The implementation returns 0x3a or tail-calls isRejectingCommands, which returns 0xe0821801, 0xe0821802, 0xe0823802"
  },
  "__ZN17IO80211Controller18handleCardSpecificEP23IO80211SkywalkInterfacemPvb": {
   "type": "IOReturn",

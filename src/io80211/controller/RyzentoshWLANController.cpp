@@ -10,7 +10,8 @@ OSDefineMetaClassAndStructors(RyzentoshWLANController, IO80211Controller)
 
 IOService *RyzentoshWLANController::probe(IOService *provider, SInt32 *score)
 {
-    const rzw::abi::Result result = rzw::abi::checkKernel();
+    char kernelUuid[40];
+    const rzw::abi::Result result = rzw::abi::checkKernel(kernelUuid);
     if (result.verdict != rzw::abi::Verdict::Accepted) {
         os_log_t log = os_log_create("com.ryzentosh.wireless", "io80211");
         os_log_error(log, "Wi-Fi declined: %{public}s (%{public}s)",

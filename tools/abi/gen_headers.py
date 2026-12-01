@@ -5,7 +5,8 @@
 A mangled name has no return type. Methods of public SDK classes take theirs from
 clang's own view of the SDK headers; every other method returns RZWUnverified, which
 nothing outside can construct or destroy, until abi/returns.json gives a verified type
-with its evidence. Calling or implementing an unverified method doesn't compile.
+with its evidence. Calling an unverified method doesn't compile, and
+neither does a body that returns (one that never returns does).
 """
 import argparse
 import json

@@ -8,7 +8,8 @@ namespace rzw {
 namespace abi {
 
 // Runs the guard against the running kernel. Unknown facts decline.
-Result checkKernel();
+// The result may point into kernelUuid.
+Result checkKernel(char (&kernelUuid)[40]);
 
 } // namespace abi
 } // namespace rzw

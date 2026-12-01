@@ -59,14 +59,16 @@ Result checkOne(const Facts &facts, const Allowed &allowed)
 
 Result check(const Facts &facts, const Allowed *allowed, size_t count)
 {
-    if (!facts.kernelUuid || !*facts.kernelUuid || !facts.familyUuid || !facts.classSize)
-        return {Verdict::MissingFacts, nullptr};
+    if (!facts.kernelUuid || !*facts.kernelUuid)
+        return {Verdict::MissingFacts, "kern.uuid"};
+    if (!facts.familyUuid || !facts.classSize)
+        return {Verdict::MissingFacts, "no callback"};
     for (size_t i = 0; i < count; ++i) {
         // An entry without families or classes would accept a kernel unchecked.
         if (equal(facts.kernelUuid, allowed[i].kernelUuid) && allowed[i].familyCount && allowed[i].classCount)
             return checkOne(facts, allowed[i]);
     }
-    return {Verdict::WrongKernel, nullptr};
+    return {Verdict::WrongKernel, facts.kernelUuid};
 }
 
 bool machoUuid(const void *image, size_t size, Uuid *uuid)

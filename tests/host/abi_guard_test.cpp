@@ -67,8 +67,12 @@ static void testCheck()
     const std::string kernel = kKernel;
     CHECK(kernel.size() == 36);
     for (const std::string &other : {kernel.substr(0, 35), kernel + "0", std::string("25G241")})
-        CHECK(run(good, other.c_str()).verdict == Verdict::WrongKernel);
+    {
+        const Result result = run(good, other.c_str());
+        CHECK(result.verdict == Verdict::WrongKernel && result.subject == other.c_str()); // the log names it
+    }
     CHECK(run(good, "").verdict == Verdict::MissingFacts); // a fact not set yet isn't a match or a mismatch
+    CHECK(!std::strcmp(run(good, "").subject, "kern.uuid"));
     CHECK(run(good, nullptr).verdict == Verdict::MissingFacts);
     for (const Family &family : kFamilies) {
         Host bad;
@@ -78,6 +82,7 @@ static void testCheck()
         Host none;
         none.noUuid = family.bundle;
         CHECK(run(none, kKernel).verdict == Verdict::MissingFacts);
+        CHECK(!std::strcmp(run(none, kKernel).subject, family.bundle));
     }
     for (const ClassSize &entry : kClasses) {
         Host bad;

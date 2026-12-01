@@ -11,4 +11,4 @@ Baseline: MtkWireless 1.1.3 on the owner's machine (control plane `logs-local/ew
 | iPhone Bluetooth pair/connect from either side | pair/unpair/re-pair ×3, HCI trace | device | planned (W9); owner test T2 open |
 | BLE advertising never fails | log counters per hour | device | planned (W8) |
 | Firmware headers, MCU TLVs, BA reorder, regulatory, AWDL window maths, bluetoothd signatures | unit tests | host | planned (W2-W7) |
-| IO80211/IOSkywalk ABI: guard, vtable layout, symbol resolution | `make test layout symbols abi-fresh` | host | passing (W2); full link not run |
+| IO80211/IOSkywalk ABI: guard, vtable layout, symbol resolution | `make test layout symbols abi-fresh` | host | passing (W2); OpenCore link on a KC copy passes, kmutil link unproven, not booted |

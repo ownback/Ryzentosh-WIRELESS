@@ -63,12 +63,15 @@ def main():
         known |= exports(args.kdk, library)
     binary = os.path.join(args.kext, "Contents/MacOS", info["CFBundleExecutable"])
     missing = {line.split()[-1] for line in nm(binary, "-u")} - known
-    private = missing & reserved(args.private)
+    listed = reserved(args.private)
+    private = missing & listed
     unexpected = sorted(missing - private)
     for symbol in unexpected:
         print("unresolved:", symbol)
+    for symbol in sorted(listed - missing):
+        print("listed but not unresolved:", symbol)
     print("%d reserved-slot symbols unresolved as listed, %d unexpected" % (len(private), len(unexpected)))
-    sys.exit(1 if unexpected else 0)
+    sys.exit(1 if unexpected or private != listed else 0)
 
 
 if __name__ == "__main__":

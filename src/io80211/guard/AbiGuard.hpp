@@ -52,7 +52,7 @@ struct Facts {
 
 struct Result {
     Verdict verdict;
-    const char *subject; // the bundle or class that failed, or null
+    const char *subject; // what failed: a fact, a bundle, a class or the observed kernel UUID (the caller's string); null if accepted
 };
 
 Result check(const Facts &facts, const Allowed *allowed, size_t count);

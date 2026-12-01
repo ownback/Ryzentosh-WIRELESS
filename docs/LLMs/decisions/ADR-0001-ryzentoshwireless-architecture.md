@@ -194,9 +194,10 @@ The guard's first key is the **kernel UUID** (`kern.uuid`), not the build string
 kernel data on 25G241 that kernel code only reads (disassembly); the review says launchd fills it, after our probe. The Family UUIDs and class sizes
 are unchanged. `25G241` stays as a label.
 
-Evidence for `kern.uuid` (25G241 x86_64): the only code that writes `kernel_uuid_string` is kernel startup code at `0xffffff8000ab9b2c`, which finds
-LC_UUID in the kernel's own Mach header and unparses it; `kdp_init` already reads it. The live value equals the KDK kernel's UUID. That this
-runs before IOKit matching is inferred from where it sits, not observed.
+Evidence for `kern.uuid` (25G241 x86_64): the only code that writes `kernel_uuid_string` is kernel startup code at `0xffffff8000ab9aff` (call at `…b3a`), which finds
+LC_UUID in the kernel's own Mach header and unparses it; `kdp_init` already reads it. The live value equals the KDK kernel's UUID. The review found that
+function registered in `__init_entry_set` (entry `0xffffff8000fd4270`) with subsystem 1, the lowest in the table, rank 0x7fffffff. That this runs before
+IOKit matching follows from the order only if the subsystem means what it does in open-source xnu: inferred, not observed.
 
 If any fact is missing or different, `probe` declines Wi-Fi with one error line. The owner or the Orchestrator sees it with
-`/usr/bin/log show --last boot --predicate 'subsystem == "com.ryzentosh.wireless"'` (it names the fact that failed). Bluetooth isn't affected.
+`/usr/bin/log show --last boot --predicate 'subsystem == "com.ryzentosh.wireless"'` (it names the fact that failed, and the observed UUID for an unknown kernel). Bluetooth isn't affected.
