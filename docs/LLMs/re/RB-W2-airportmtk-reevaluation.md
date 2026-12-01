@@ -148,6 +148,9 @@ on the same channel. Always power the machine fully off between drivers.
 | **W7** (official v2.3.7 Wi-Fi + today's MtkWirelessBT and BlueToolFixup) | GO with conditions, lower risk | if B7's BT fails or the owner wants less risk | tests Wi-Fi and AWDL, not the BLE side |
 | **W6o** (official v2.3.6 Wi-Fi-only + today's BT) | GO with conditions, lowest risk of the three | only as a Wi-Fi comparison | AWDL is compiled out: no AirDrop |
 
+**After B7's boot on 2026-12-01 (section 14):** AirDrop works on ch 36 but very slowly, not on ch 52; Wi-Fi within limits; a call through AirPods
+restarts bluetoothd (2 of 2 attempts). Lead's suggestion: **don't adopt B7**; T1 was never run, so the next boot is 1.1.3 with the AP still on ch 36.
+
 Where the rows above suggest D, read "D once its blockers are cleared".
 
 If the owner must keep ch 52: skip AirDrop in B, and test **C′** (off-channel) instead.
@@ -356,3 +359,55 @@ Lilu routes are then the same as today. Whether a Wi-Fi FLR disturbs the BT core
 the same; whether the pairings survive; whether F8 → stick works (its contents are only reported); v2.3.5 Wi-Fi code outside #44's diff and the firmware blobs (not read).
 
 **Lead's verdict:** B7 (official v2.3.7) is bootable as today's supervised test, after T1; W7 is the lower-risk alternative. ADR-0002 stays proposed.
+
+## 14. B7 on the hardware, 2026-12-01 (boot 16:55:26)
+
+Owner's results as reported by the Orchestrator; log and ioreg facts read by the Lead (read-only). The PSU-off condition was probably not met and the stick was in for part of the boot. No panic,
+no crash report and no stall in about an hour; that isn't proof of stability (section 10).
+
+| Item | B7 | 1.1.3 |
+|---|---|---|
+| ch 52, `networkQuality` median of 3 (30 min uptime) | 95.0 / 42.4 Mbps, 360 RPM (runs: up 38.3–43.9, RPM 228–402) | 98.8 / 45.5, 377 |
+| Tx rate, ping loss | 576 (MCS 5), 0 | 867 |
+| Clipboard, Handoff, AirPlay | 10/10 both ways, OK, OK | OK |
+| AirDrop, ch 52 | devices see each other, nothing arrives (expected, DFS) | same |
+| AirDrop, ch 36 (80 MHz) | works both ways, "extremely slow": 155 B/s Mac → iPhone (1M bucket), 363 kB/s iPhone → Mac (20M bucket) | **T1 not run** |
+| iPhone Bluetooth | iPhone sees the Mac, not the other way round, no connection | same class of failure |
+
+**Channel question (read in the v2.3.7 source and the log).**
+- The driver never leaves the infrastructure channel. `getAwdlChannel` (`MtkMwx.cpp:12202`) returns the AP's primary (36 is in `fixedScheduleChannel`), its announcements name that
+  channel in **all 16 slots** (`AWDLLocalSchedule.hpp`, `buildFixedScheduleAt`), and each availability-window event reports it. There is no off-channel code. macOS's own sequence is stored
+  (`setSequence`) but not followed.
+- "Channel mismatch … got 36" is macOS comparing that report with its schedule. Since 17:50: expected **0** 3,664 times (72 %), **44** 1,077 (21 %), **6** 331 (7 %). Zero-slots are
+  not a rendezvous, so most of these lines don't mean a missed meeting; only about 28 % are windows where a real Mac would be on 44 or 6. Besides, macOS logs "mismatch of channel sequence with
+  firmware, force to program …" on every state change (about 350 times).
+- "The peers rarely meet" is only partly right: the iPhone's last schedule was `36,36,149,0,0,0,0,36,6,36,44,36,0,0,0,36`, so it spent **6 of 16 slots (38 %) on our 36**. The
+  radio link in those slots is good: 41 of 1,940 unicast frames failed (2 %), HE 80 MHz active. The loss is airtime and latency (data held outside the peer's
+  slots, 32 pauses, 3 link-downs "sync disabled"); which part dominates isn't shown. The TX held back count was 5,184.
+- **Can it follow the sequence inside the 80 MHz block? Not as it is** (inferred from 802.11, not tested): on an 80 MHz channel with primary 36, a 20 MHz frame on primary 44 is neither
+  sent nor decoded; that needs a channel change, so an off-channel visit with the AP told to buffer, like for channel 6 or 149. Wide frames on the whole block could overlap, but
+  discovery is 20 MHz.
+- **A primary of 44 isn't a requirement** (36 works, as seen). It would line up with macOS's 44-slots and probably with more of the iPhone's, a modest gain, and the router can't set it.
+  Off-channel is the real fix.
+
+**The two bluetoothd exits (17:34:43 and 17:35:13): explained by the log.** Both are bluetoothd restarting itself, so there's no crash report:
+`BD_VSC_ENA_WBS timedout waiting for controller`, then `Bluetooth error - restarting {reason=3602, context="BD_VSC_ENA_WBS"}`.
+1. 17:34:23 AirPods connect; HFP chooses **mSBC** ("Local and remote supports WBS").
+2. 17:34:26 the Phone app starts; 17:34:28 "outgoing alert": **an outgoing call**, audio through the AirPods (SCO, AudioIO 16 kHz). The vendor command is sent; the answer is logged as too short (`SubOpcodeChecker[0xFDD0]`, link to the WBS command inferred).
+3. 15 s later the timeout and the restart. At 17:34:58 the same again (Phone app again, call still "outgoing alert"), at 17:35:13 the second restart. **2 of 2 attempts failed**; no SCO route was started before 17:34 or after 17:35 in this boot (17:21–17:22: AirPods connected, mSBC chosen, no stream).
+- The STATUS 712 lines just before are a `ModeChange` (sniff), not the cause.
+- **On 1.1.3 this doesn't occur:** with chip class 0 HFP chose CVSD (one entry at 08:29), and the WBS gate isn't passed. B7's SRS_7922 identity passes it (chip id 4000 is inside the accepted range), while neither the MT7922 firmware nor the AirportMtk pair
+  answers the WBS command. This is the missing mSBC logic from reviewer 2, with a concrete effect. MtkWirelessBT handles that gate itself and opens it only when its own bridge is ready.
+- So the remap also answers "which class wins": **SRS_7922**. No `BluetoothUHEDevices`/`BluetoothInfo` NVRAM keys have appeared, and the two other keys are unchanged in presence.
+- **Conflict with "AirPods + mic OK":** the log has no successful AirPods SCO session in this boot. The microphone check may have used another input, or another path than SCO; not settled. Re-test deliberately (below).
+
+**Verdict on B7 (Lead):** Wi-Fi is usable and within the limits, AirDrop on ch 36 works but is too slow for use, and Bluetooth has a reproducible fault: a call through the AirPods (probably any HFP microphone use)
+kills Bluetooth for every device, about 15 s later, again at each try. This meets the abort criterion (bluetoothd pid changes). Recommendation: don't adopt; keep it only as long as the owner
+doesn't need the AirPods microphone.
+
+**What to test next (one variable each, no new build):**
+1. While B7 still runs (2 min): AirPods connected, use their microphone for 30 s (Voice Memos, input = AirPods). Expected: bluetoothd's pid changes after 15 s. That confirms or kills the finding.
+2. Roll back to 1.1.3 **with the AP still on ch 36**: T1, AirDrop both ways. It costs no extra boot and is the missing comparison; MtkWireless reporters have 4–7 MB/s on non-DFS channels.
+3. C′ as reviewed (AP on ch 52, `amtk_awdl_offchan` removed, own baseline), only if T1 works. C′ on ch 36 isn't reviewed separately; it's the same code with the AP inside its table.
+4. W7 (v2.3.7 Wi-Fi + today's BT) isn't worth a boot for AirDrop: same Wi-Fi code, so the same speed.
+5. `2a9f051` (off-channel branch on the older base `9bc7ad0`, +14,171/−900 lines in 91 files against it, not merged with v2.3.7, unreviewed): needs a review and a build. Not now.
