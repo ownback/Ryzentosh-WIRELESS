@@ -1,11 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-only
 name: CI
 on:
   push: {branches: [main]}
   pull_request:
 permissions: {contents: read}
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   checks:
     runs-on: macos-15
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Privacy scan (no SMBIOS values, MACs or home paths)
@@ -24,7 +29,7 @@ jobs:
           missing=$(git ls-files '*.c' '*.cpp' '*.h' '*.hpp' '*.m' '*.mm' '*.swift' '*.rs' | while read f; do head -5 "$f" | grep -q SPDX-License-Identifier || echo "$f"; done)
           [ -z "$missing" ] || { echo "Missing SPDX header:"; echo "$missing"; exit 1; }
       - name: Plist lint
-        run: git ls-files '*.plist' | xargs -I{} plutil -lint {} || true
+        run: git ls-files '*.plist' | xargs -I{} plutil -lint {}
       - name: Build and host tests
         run: |
           xcodebuild -version; xcrun --sdk macosx --show-sdk-version; clang++ --version | head -1
