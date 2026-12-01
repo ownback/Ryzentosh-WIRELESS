@@ -12,6 +12,14 @@ Updated: 2026-12-01 (W2, issue #5) by the Project Lead (claude-opus-5-5/high). T
 - Open: `kern.uuid` before our probe is inferred (ADR-0001 amendment, proposed until the first boot).
 - Plan additions: `docs/LLMs/PLAN-W3-W6.md`. Next: merge after the Orchestrator's word; W3 drafts on `feat/w3-chip-host`.
 
+## In progress: W3 (#6), host parts only
+- Branch `feat/w3-chip-host` off W2's head, draft PR, not to be merged before W2. Nothing here touches hardware or is called by the controller yet.
+- Done with host tests under ASan/UBSan: `src/chip/firmware` (patch and RAM image parser; the local MT7922 images parse: 1 and 6 chunks), `src/chip/mcu` (command headers, event routing, results), `src/chip/dma` (RX ring: a slot is never posted empty, so failing allocation can't stall it, R7), `src/wlan/mac` (RX descriptor, one counter per refusal reason, R7).
+- Kernel-side pieces still missing: PCIe mapping and interrupts, DMA memory, WFDMA register setup, TX ring, firmware download sequence, reset.
+- **Needs hardware:** how long a direct channel switch takes on our chip (R2). The ROC grant takes a median 139 ms; "about 9 ms" for a direct switch is a third party's claim. The W6 design stays open until it is measured.
+- **Needs hardware:** whether the `toUs` bit counts frames to the AWDL address (a second address); until then refusedToUs may miss AWDL frames.
+- **Needs hardware:** every register, command and ring constant is ported from mt76 and unproven on this chip under macOS.
+
 ## Phase
 Research → ADR (RB-W1, WIRELESS#3). No kext code yet.
 
