@@ -140,6 +140,14 @@ on the same channel. Always power the machine fully off between drivers.
 | C′ (1.1.3, `amtk_awdl_offchan` removed), AP **stays on ch 52** | GO with conditions | second test, own boot; own baseline on ch 52 first | keep only if AirDrop works and speed, RPM and ping are not worse than 1.1.3 on ch 52; stop at once on association loss, a stuck power-save flag, a full reset, or AWDL on channel 149 |
 | D (1.1.3 Wi-Fi + AirportMtk BT pair) | **NO-GO for now** | not staged | revisit after the panic reports are traced and the USB hook is scoped or the risk is explicitly accepted by the owner |
 
+**v2.3.7 / v2.3.6 (section 13) replace candidate B; read "B" in the rows above as B7:**
+
+| Candidate | Review 3 | When | Note |
+|---|---|---|---|
+| **B7** (official v2.3.7 Wi-Fi + BT pair, the two bluetoothd args) | GO with conditions | after T1, AP on ch 44 | the owner accepts the panic risk (Orchestrator, 2026-12-01) |
+| **W7** (official v2.3.7 Wi-Fi + today's MtkWirelessBT and BlueToolFixup) | GO with conditions, lower risk | if B7's BT fails or the owner wants less risk | tests Wi-Fi and AWDL, not the BLE side |
+| **W6o** (official v2.3.6 Wi-Fi-only + today's BT) | GO with conditions, lowest risk of the three | only as a Wi-Fi comparison | AWDL is compiled out: no AirDrop |
+
 Where the rows above suggest D, read "D once its blockers are cleared".
 
 If the owner must keep ch 52: skip AirDrop in B, and test **C′** (off-channel) instead.
@@ -239,5 +247,76 @@ match score, and both patchers route `_cs_validate_page`.
 
 **What this means for B (Lead).** D's blockers 1 and 2, the shared address, the NVRAM question and the lost mSBC/RPA logic are properties of the **BT pair**, so B
 has them too. Reviewer 1 rated B GO with conditions knowing finding 2 (medium) but not finding 1, the NVRAM question or the mSBC point. The
-panic report predates v2.3.5; upstream closed BT panics #14–#16 and #18 (USB descriptor handling) in v2.2.2/v2.2.3, which **may** be the same
+panic report predates v2.3.5 (**traced in section 13: one panic, v2.2.1, fixed in v2.2.2**); upstream closed BT panics #14–#16 and #18 (USB descriptor handling) in v2.2.2/v2.2.3, which **may** be the same
 ones, not shown. The two verdicts on one BT pair differ, so whether B is still bootable is a decision for the Orchestrator and the owner.
+
+## 13. v2.3.7-awdl-beta1 and v2.3.6 (published 2026-12-01 07:26Z), third review
+
+**Delta.** Both tags are commit `a7c325fc2e77a7d758d414aab2941fc244fec012` (tree `2706895b…`). It is not a descendant of `a6e9098` (upstream rebased
+#44; merge base `9bc7ad0`), but the trees differ only in: PR #42's 21 lines in `MtkMwx.cpp` `mt7921_mac_fill_rx` (MSDU length 8–2304 and
+LLC/SNAP check, bounds first; non-SNAP subframes are dropped), version numbers, tests, docs and the installer's boot-arg injection.
+`bluetooth/` differs only in the default version string, so v2.3.7 **does not change** the USB hook, the id remap, the fallback address
+or the missing mSBC/RPA logic. No kext writes NVRAM keys.
+
+**Binaries: all four official Tahoe executables are byte-identical to our rebuild** (so are the BT kexts' and v2.3.6's Info.plists; v2.3.7's Wi-Fi plist differs from v2.3.6's only in the version), so use the official zips.
+
+| File | SHA-256 (executable) |
+|---|---|
+| AirportMtkWlan 2.3.7 (zip `92af063d…`) | `3fa764376acead433837481ef43a3550760f56cd36309ac97e919af375e63f75` |
+| AirportMtkBtFw 2.3.7 (zip `186a44de…`) | `d1d9c290b0e3762d71444f4b9d65fe1d912b5d06154858697b0edf650418a56b` |
+| AirportMtkBtPatcher 2.3.7 (same zip) | `0ed7a8c41197d6be78f8a2224e13fe45e02fbe1838c2f5c050fdba815fbb5650` |
+| AirportMtkWlan 2.3.6 Wi-Fi-only (zip `3378f6a1…`) | `82a49d8797fe2bee262b2da99c05bacd58651b283ac7692d2e3d72f9c85fcdec` |
+
+The BT executables differ from B's in 17 bytes each (version and UUID by size and source; not mapped byte by byte). Undefined symbols of the Wi-Fi kext are the same
+as B's. Host tests: 42 of 42 Python tests pass; `grab-logs-test.sh` and `scan/run.sh` were not run. Kext sets: `temp/kextset/B7`, `temp/kextset/W236` (not in git).
+
+**The panic report is traced.** The public log attachment in MtkWireless#11 holds **one** AirportMtkBtPatcher panic (the second file is a copy of it):
+`IOGMD: not wired for the IODMACommand`, task usbaudiod, **AirportMtkBtPatcher 2.2.1** on IOUSBHostFamily. It's the signature of Arxusion#16, fixed by
+`f8de2e3` (in v2.2.2); `complete()` was moved after the request in `b06e039` (v2.2.3, for the hang in #14). Both are in B and v2.3.7. Another panic in
+that bundle is Lilu's "short jump type on a multiroute function", no plugin named; loading two BT patchers fits it (inferred).
+So this report no longer speaks against v2.3.7. The fix isn't tested here; the code path that panicked (usbaudiod) also exists on this machine.
+
+**Third review (claude-fable-5-2, reading only): is there lasting harm that a panic, the USB rollback and a full power-off don't cover?**
+No evidence of any. B7 **GO with conditions**, W7 **GO with conditions** (lower risk); v2.3.6 the same with less risk.
+
+| Area | Result |
+|---|---|
+| Chip | no eFuse, EEPROM or flash write in the kexts (only "EEPROM from eFuse" mode, `MtkMwx.cpp:7077`; no sender of eFuse access). Firmware goes to RAM. ASPM writes skip the AMD root port; FLR only on the Wi-Fi function, after two failed recoveries. Wedge (third-party #11): full AC removal |
+| Apple's BlueTool/bluetoothd on the SRS path | `MtkLoadRomPatch` finds no `/etc/bluetool`. BlueTool's DFU update is skipped by the replaced path, the same string as today. bluetoothd's one "SFLASH" call site (`0x10060a650`, "Adding USB paired device") is for a device paired by cable; its effect on this class isn't resolved, so **connect no Magic device by cable** |
+| USB storage | the hook acts only on class-out requests with data; bulk isn't hooked. Audio payloads are too short to look like an HCI command |
+| Sealed system | page patches can't be written back (read-only sealed volume; inferred) |
+| **Not covered** | silent kernel memory corruption before a panic (the hook's use-after-free, reviewer 1's double free). No evidence it happens; only a backup covers it |
+| **Not settled** | whether bluetoothd rewrites pairing or controller preferences when the class changes |
+
+**NVRAM and other state that could outlive a rollback**
+
+| Key / file | Who writes it | Restore |
+|---|---|---|
+| `bluetoothExternalDongleFailed` | bluetoothd (`0x1001d1068`): 1 if the dongle class fails to start, else 0 | OpenCore deletes and re-adds it at each boot; or `sudo nvram bluetoothExternalDongleFailed=%00` |
+| `bluetoothInternalControllerInfo` | same function, only if absent (it is present) | as above, by OpenCore |
+| `24A6EDCB-EBB6-490B-A455-FC9E8FAB5366:BluetoothUHEDevices` and `:BluetoothInfo` | bluetoothd's setter `0x100266f51`; absent now, trigger unknown, **not** in OpenCore's Delete list | `sudo nvram -d <GUID>:<name>` |
+| `boot-args` | config.plist | comes back with the rollback config |
+| macOS files: `/Library/Preferences/com.apple.Bluetooth.plist`, `/Library/Bluetooth/`, `/Library/Preferences/SystemConfiguration/` | macOS | copy before the test |
+
+`DisableVariableWrite` is on in our config, and per the OpenCore source it rejects non-volatile writes after boot, so macOS-side writes
+should not reach flash (inferred; whether the live OpenCore behaves so wasn't measured).
+
+**Contested points.** Unsynchronised hook state: bounded (handles < 8), worst case one wrong request. Async `complete()`: still open, frequency
+unknown. THIRD_PARTY_DONGLE vs SRS_7922, mSBC/RPA, fixed fallback address: functional or privacy only; not settled by reading. Third-party:
+on v2.3.5 two MT7921 reporters (#39, #43) and an MT7922 reporter (#43) used the pair; the first two called Bluetooth working or stable, and all still
+lacked iPhone → Mac discovery (one had BlueToolFixup loaded as well, others no boot-args). No v2.3.7 report in the issues read (08:40).
+MtkWirelessBT 1.1.3 hooks the same function but scoped to its device and with the balance done before forwarding, so it doesn't show the Airport hook is safe.
+
+**Conditions (B7).** MtkWirelessWifi, MtkWirelessBT and BlueToolFixup disabled; both args with `=`; backup first; backup disks and the USB stick unplugged while B7
+runs; rehearse F8 → stick once; no sleep, no warm restart, full power-off (PSU off ~30 s) between drivers; no vendor HID/RGB/firmware tools, no Magic device by
+cable; short session, no important work open. "Unplug the USB audio device" can go (it may be on-board; the panicking path is the fixed one).
+**Conditions (W7).** MtkWirelessWifi disabled (it shares class names `MtkMwx`, `MtkHalService`, `CTimeout` with AirportMtkWlan), no AirportMtk BT kexts, same power and backup rules.
+Lilu routes are then the same as today. Whether a Wi-Fi FLR disturbs the BT core isn't known.
+
+**Record before the boot (read-only, keep private, not in git):** `nvram -xp`; `kmutil showloaded --list-only | grep -Ei 'mtk|bluetool|lilu'`; `networksetup -listallhardwareports`;
+`networksetup -listnetworkserviceorder`; `system_profiler SPBluetoothDataType SPAirPortDataType`; the count of DiagnosticReports; `tmutil listlocalsnapshots /`; copies of the files above.
+
+**Open, only the hardware can tell:** how often HCI requests are async; which controller class wins; whether the args help; whether en1 and the Bluetooth address stay
+the same; whether the pairings survive; whether F8 → stick works (its contents are only reported); v2.3.5 Wi-Fi code outside #44's diff and the firmware blobs (not read).
+
+**Lead's verdict:** B7 (official v2.3.7) is bootable as today's supervised test, after T1; W7 is the lower-risk alternative. ADR-0002 stays proposed.

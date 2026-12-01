@@ -9,3 +9,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Release stages: researc
 - 2026-11-27: RB-W1 research findings and ADR-0001 (proposed): RyzentoshWireless.kext architecture, sources and license plan (WIRELESS#3).
 - 2026-11-27: ADR-0001 accepted; issues W2–W11 filed (#5–#14). README, CLAUDE.md and BRIEF aligned with the one-repo-one-kext layout (Ryzentosh-AIR merged in).
 - 2026-12-01: RB-W2 (AirportMtkWlan re-evaluation, candidate B) and ADR-0002 (proposed) added (WIRELESS#16).
+- 2026-12-01: RB-W2 §13: AirportMtkWlan v2.3.7/v2.3.6 delta, official binaries verified against a rebuild, panic report traced, third review (B7 and W7 GO with conditions) (WIRELESS#16).
