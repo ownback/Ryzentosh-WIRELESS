@@ -149,7 +149,7 @@ on the same channel. Always power the machine fully off between drivers.
 | **W6o** (official v2.3.6 Wi-Fi-only + today's BT) | GO with conditions, lowest risk of the three | only as a Wi-Fi comparison | AWDL is compiled out: no AirDrop |
 
 **After B7's boot on 2026-12-01 (section 14):** AirDrop works on ch 36 but very slowly, not on ch 52; Wi-Fi within limits; a call through AirPods
-restarts bluetoothd (2 of 2 attempts). Lead's suggestion: **don't adopt B7**; T1 was never run, so the next boot is 1.1.3 with the AP still on ch 36.
+restarts bluetoothd (2 of 2 attempts). Lead's suggestion: **don't adopt B7**; T1 was never run, and on primary 36 it may say nothing; C′ is the useful next test (section 14).
 
 Where the rows above suggest D, read "D once its blockers are cleared".
 
@@ -407,7 +407,11 @@ doesn't need the AirPods microphone.
 
 **What to test next (one variable each, no new build):**
 1. While B7 still runs (2 min): AirPods connected, use their microphone for 30 s (Voice Memos, input = AirPods). Expected: bluetoothd's pid changes after 15 s. That confirms or kills the finding.
-2. Roll back to 1.1.3 **with the AP still on ch 36**: T1, AirDrop both ways. It costs no extra boot and is the missing comparison; MtkWireless reporters have 4–7 MB/s on non-DFS channels.
-3. C′ as reviewed (AP on ch 52, `amtk_awdl_offchan` removed, own baseline), only if T1 works. C′ on ch 36 isn't reviewed separately; it's the same code with the AP inside its table.
+2. 1.1.3 on ch 36. **T1 as planned (arg kept) may say nothing on primary 36** (code reading, MtkWireless `424f976`): with `amtk_awdl_offchan=0` a visit to any channel but the AP's is refused
+   (`MtkMwx.cpp:11620`) and windows on other channels are treated as idle (`AirportMtkAwdlInterface.cpp:2533`); its own schedule is 6/44/149 (`:660`), so 36 is used only if the
+   macOS or peer schedule contains it. T1 was designed for an AP on 44, which this router can't set. A failure of T1 on 36 would therefore not show that 1.1.3's AWDL is broken.
+   A success would be informative, and the rollback boot needs no extra boot.
+3. **C′** (arg removed), the better comparison with B7: first as reviewed (AP on ch 52, own baseline). C′ with the AP on 36 is the direct comparison with B7's AirDrop numbers, but the review covers
+   ch 52 only; the code path is the same (off-channel visits from the AP's channel), so a short re-check is enough.
 4. W7 (v2.3.7 Wi-Fi + today's BT) isn't worth a boot for AirDrop: same Wi-Fi code, so the same speed.
 5. `2a9f051` (off-channel branch on the older base `9bc7ad0`, +14,171/−900 lines in 91 files against it, not merged with v2.3.7, unreviewed): needs a review and a build. Not now.
