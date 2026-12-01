@@ -3,12 +3,13 @@
 Updated: 2026-12-01 (W2 #5 and W3 #6) by the Project Lead (claude-opus-5-5/high). The research state is on PR #17.
 
 ## Now (read this first)
-- **Merged:** #18 W2 (squash ec3dd95), #19 W3 chip layer (squash dc5289c). Nothing has been loaded or booted.
-- **In flight:** #21, branch `feat/w3-bringup` (register map, bring-up sequence, reset coordinator, symbol check tests). Fable approved e041515; it was rebased tree-identically onto main, then two low findings were fixed; the delta pass found a third path in the stop() bound (release after a cancel), fixed with a test. The Orchestrator merges; send them the squash message.
-- **Next, in this order:** (1) `tools/ci.sh` plus a workflow step in its own small PR: build, host tests under ASan/UBSan, symbol check only with a KDK, else print "skipped" (CI today is only privacy, SPDX and plist checks). (2) Pause at a checkpoint. The next host-testable step would be the TX ring and DMA memory on a simulated device; **tell the Orchestrator before starting anything large** (weekly budget).
-- **Blockers:** none for the above. Hardware steps wait for the Orchestrator and the owner. #5 stays open for kmutil validation; #20 is the first-boot checklist; #17 (research) is still a draft; the iPhone pairing attempt is with the Orchestrator.
+- **Merged:** #18 W2 (squash ec3dd95), #19 W3 chip layer (dc5289c), #21 W3 bring-up (29df08f). Nothing has been loaded or booted.
+- **In flight:** #22, branch `feat/ci-build`: `tools/ci.sh` and the workflow step. Fable approved the diff at 8392dfa with the condition that one hosted run is green; cb5e397 (its small findings) is not reviewed. Passes locally with and without a KDK.
+- **Next, in this order:** (1) when a hosted run of #22 has executed: fix what it shows, small delta check, out of draft, squash message to the Orchestrator (with `--match-head-commit`). (2) Delete the merged branches `feat/w2-io80211-abi`, `feat/w3-chip-host`, `feat/w3-bringup`; nothing is based on them. (3) Pause. TX ring and DMA memory on a simulated device is the next host-testable step, about the size of #19; **the Orchestrator asks the owner first, don't start it.**
+- **Open, low:** the kext's minimum macOS version isn't pinned in the Makefile. Don't move CI to a self-hosted runner for the KDK (public repo).
+- **Blockers:** #22 waits for a GitHub macOS runner (three runs were cancelled unstarted on 2026-12-01, "capacity constraints"); don't re-run by hand over and over. Hardware steps wait for the Orchestrator and the owner. #5 stays open for kmutil validation; #20 is the first-boot checklist; #17 (research) is still a draft; the iPhone pairing attempt is with the Orchestrator.
 - **How to check:** `make all` (needs SDK and KDK), `make abi-fresh`. Local scripts and sources are in gitignored `temp/` (`mut.py`, `mutb.py` mutations, `mt76-v6.18/` ISC sources) and may be missing in a fresh checkout.
-- **Models:** Lead claude-opus-5-5 (effort high by brief); reviews claude-fable-5-2. Seven Fable passes since the last compaction used about 550k tokens, so keep reviews to deltas.
+- **Models:** Lead claude-opus-5-5 (effort high by brief); reviews claude-fable-5-2. Nine Fable passes since the last compaction used about 630k tokens, so keep reviews to deltas.
 
 ## W2 (#5), merged; what stays open
 - ABI table, generated headers, layout check (20 classes, 4,891 slots, 0 mismatches), guard with host tests, skeleton kext. Reviews: 7398506 CHANGES REQUESTED, af2499e APPROVE WITH CONDITIONS, 162ef07 APPROVE.
@@ -33,7 +34,7 @@ Updated: 2026-12-01 (W2 #5 and W3 #6) by the Project Lead (claude-opus-5-5/high)
 Issue #20: `make symbols` on the exact binary (the only guard against a missing data-only import), OpenCore log, guard line, `kmod_info.reference_list` as the Family UUID source (fails closed), `kern.uuid` set before the probe.
 
 ## Phase
-W2 merged, W3 host parts in review. No kext has been loaded.
+W2 and the first two W3 host parts are merged. No kext has been loaded.
 
 ## Done
 - RB-W1 findings: `docs/LLMs/re/RB-W1-wireless-architecture.md` (Apple's AppleBCMWLANCoreMac model from the 25G241 KDK, candidate comparison, root causes of the gaps, license facts).

@@ -12,3 +12,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Release stages: researc
 - 2026-12-01: W2 review fixes; plan additions for W3–W7; ADR-0001 amendment proposed (kernel UUID as the guard key).
 - 2026-12-01: W3 host parts (draft): firmware image parser, MCU command encoder and event matcher, RX ring, RX descriptor parser with refusal counters (WIRELESS#6).
 - 2026-12-01: W3 bring-up sequence, register map and reset coordinator against a simulated chip (draft, WIRELESS#6); negative tests for the symbol check (WIRELESS#20).
+- 2026-12-01: tools/ci.sh: CI builds the kext and runs the host tests and the layout check; KDK checks are skipped without a KDK.
