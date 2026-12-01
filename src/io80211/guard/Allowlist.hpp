@@ -41,7 +41,7 @@ constexpr ClassSize kClasses[] = {
 };
 
 constexpr Allowed kAllowed[] = {
-    {"25G241", kFamilies, sizeof(kFamilies) / sizeof(kFamilies[0]), kClasses,
+    {"25G241", "1291D44A-C0CD-3AC7-A9E4-CA2749B33959", kFamilies, sizeof(kFamilies) / sizeof(kFamilies[0]), kClasses,
      sizeof(kClasses) / sizeof(kClasses[0])},
 };
 

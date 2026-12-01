@@ -79,14 +79,13 @@ def check_hint(slots, parent, cls):
             shared += 1
         elif not own.match(mine):
             raise MachOError("%s doesn't derive from its hinted parent (%s)" % (cls, mine))
-        elif theirs != PURE and rename(mine, "x").split("E", 1)[0] != rename(theirs, "x").split("E", 1)[0] \
-                and "D1Ev" not in mine and "D0Ev" not in mine:
+        elif theirs != PURE and rename(mine, "x") != rename(theirs, "x"):
             raise MachOError("%s overrides %s with %s" % (cls, theirs, mine))
     if shared < len(parent) // 2:
         raise MachOError(cls + " shares too few slots with its hinted parent")
 
 
-def build_table(images, build):
+def build_table(images, build, kernel_uuid):
     vtables, supers, sizes, owner = {}, {}, {}, {}
     for kext, image in images.items():
         for cls in class_names(image):
@@ -100,7 +99,9 @@ def build_table(images, build):
                 raise MachOError("two superclasses for " + cls)
             vtables[cls], owner[cls], supers[cls] = image.vtable(cls), kext, supercls
             sizes[cls] = meta[1] if meta else None
-    table = {"build": build, "uuids": {k: images[k].uuid for k in KEXTS}, "classes": {}}
+    table = {"_license": "GPL-3.0-only", "build": build, "uuids": {k: images[k].uuid for k in KEXTS},
+             "kernel_uuid": kernel_uuid,
+             "source_uuids": {k: images[k].uuid for k in images if k not in KEXTS}, "classes": {}}
     for cls in CLASSES:
         if sizes[cls] is None:
             raise MachOError("no size for " + cls)
@@ -146,7 +147,9 @@ def main():
     if not os.path.basename(os.path.normpath(args.kdk)).endswith("_%s.kdk" % args.build):
         sys.exit("the KDK isn't for build " + args.build)
     images = {name: load(args.kdk, name) for name in IMPLEMENTERS}
-    table = build_table(images, args.build)
+    with open(os.path.join(args.kdk, "System/Library/Kernels/kernel"), "rb") as handle:
+        kernel_uuid = Image(handle.read()).uuid
+    table = build_table(images, args.build, kernel_uuid)
     with open(args.output, "w") as out:
         json.dump(table, out, indent=1, sort_keys=True)
         out.write("\n")

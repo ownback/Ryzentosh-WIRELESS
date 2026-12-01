@@ -52,40 +52,45 @@ static bool hostSize(void *context, const char *name, uint32_t *size)
     return false;
 }
 
-static Result run(Host &host, const char *build)
+static Result run(Host &host, const char *kernelUuid)
 {
-    const Facts facts = {build, hostUuid, hostSize, &host};
+    const Facts facts = {kernelUuid, hostUuid, hostSize, &host};
     return check(facts, kAllowed, sizeof(kAllowed) / sizeof(kAllowed[0]));
 }
+
+static const char *const kKernel = kAllowed[0].kernelUuid;
 
 static void testCheck()
 {
     Host good;
-    CHECK(run(good, "25G241").verdict == Verdict::Accepted);
-    for (const char *build : {"25G242", "25G24", "25G2411", "", "25g241"})
-        CHECK(run(good, build).verdict == Verdict::WrongBuild);
+    CHECK(run(good, kKernel).verdict == Verdict::Accepted);
+    const std::string kernel = kKernel;
+    CHECK(kernel.size() == 36);
+    for (const std::string &other : {kernel.substr(0, 35), kernel + "0", std::string("25G241")})
+        CHECK(run(good, other.c_str()).verdict == Verdict::WrongKernel);
+    CHECK(run(good, "").verdict == Verdict::MissingFacts); // a fact not set yet isn't a match or a mismatch
     CHECK(run(good, nullptr).verdict == Verdict::MissingFacts);
     for (const Family &family : kFamilies) {
         Host bad;
         bad.badUuid = family.bundle;
-        CHECK(run(bad, "25G241").verdict == Verdict::WrongFamily);
-        CHECK(!std::strcmp(run(bad, "25G241").subject, family.bundle));
+        CHECK(run(bad, kKernel).verdict == Verdict::WrongFamily);
+        CHECK(!std::strcmp(run(bad, kKernel).subject, family.bundle));
         Host none;
         none.noUuid = family.bundle;
-        CHECK(run(none, "25G241").verdict == Verdict::MissingFacts);
+        CHECK(run(none, kKernel).verdict == Verdict::MissingFacts);
     }
     for (const ClassSize &entry : kClasses) {
         Host bad;
         bad.badClass = entry.name;
-        CHECK(run(bad, "25G241").verdict == Verdict::WrongClassSize);
+        CHECK(run(bad, kKernel).verdict == Verdict::WrongClassSize);
         Host none;
         none.noClass = entry.name;
-        CHECK(run(none, "25G241").verdict == Verdict::MissingFacts);
+        CHECK(run(none, kKernel).verdict == Verdict::MissingFacts);
     }
-    const Allowed empty = {"25G241", nullptr, 0, nullptr, 0};
-    const Facts facts = {"25G241", hostUuid, hostSize, &good};
-    CHECK(check(facts, &empty, 1).verdict == Verdict::WrongBuild);
-    const Facts noCallback = {"25G241", nullptr, hostSize, &good};
+    const Allowed empty = {"25G241", kKernel, nullptr, 0, nullptr, 0};
+    const Facts facts = {kKernel, hostUuid, hostSize, &good};
+    CHECK(check(facts, &empty, 1).verdict == Verdict::WrongKernel);
+    const Facts noCallback = {kKernel, nullptr, hostSize, &good};
     CHECK(check(noCallback, kAllowed, 1).verdict == Verdict::MissingFacts);
 }
 

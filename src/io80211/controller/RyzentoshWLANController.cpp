@@ -12,8 +12,10 @@ IOService *RyzentoshWLANController::probe(IOService *provider, SInt32 *score)
 {
     const rzw::abi::Result result = rzw::abi::checkKernel();
     if (result.verdict != rzw::abi::Verdict::Accepted) {
-        os_log_error(OS_LOG_DEFAULT, "RyzentoshWireless: Wi-Fi declined: %{public}s (%{public}s)",
+        os_log_t log = os_log_create("com.ryzentosh.wireless", "io80211");
+        os_log_error(log, "Wi-Fi declined: %{public}s (%{public}s)",
                      rzw::abi::verdictName(result.verdict), result.subject ? result.subject : "-");
+        os_release(log);
         return nullptr;
     }
     return super::probe(provider, score);
@@ -29,9 +31,9 @@ IOReturn RyzentoshWLANController::getHardwareAddress(IOEthernetAddress *)
     return kIOReturnNotReady;
 }
 
-bool RyzentoshWLANController::isCommandProhibited(int)
+IOReturn RyzentoshWLANController::isCommandProhibited(int)
 {
-    return true;
+    return kIOReturnNotReady; // any non-zero status rejects the command
 }
 
 IOReturn RyzentoshWLANController::handleCardSpecific(IO80211SkywalkInterface *, unsigned long, void *, bool)

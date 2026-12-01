@@ -188,3 +188,7 @@ pairing with an HCI trace, **T3** Clipboard tries with link-type logging.
 - AWDL on a single radio without a firmware engine may not reach a Mac's AirDrop throughput. The parity bar is "works in
   every case a Mac works". Throughput is measured and reported, not asserted.
 - WIRELESS#1 (`amtk_awdl_offchan=0`) closes when W6 passes the DFS-AP test and the arg leaves the EFI.
+
+## Amendment 2026-12-01 (W2, proposed with PR #18)
+The guard's first key is the **kernel UUID** (`kern.uuid`), not the build string: `kern.osversion` is uninitialised kernel data
+(`osversion` in `__DATA,__common`, 25G241) that the review says launchd fills after our probe. The Family UUIDs and class sizes are unchanged. `25G241` stays as a label.

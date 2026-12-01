@@ -14,8 +14,8 @@ PROBE = "RZWProbe_"
 DTOR = re.compile(r"D([01])Ev$")
 
 
-def probe_source(header, table):
-    lines = ['#include "%s"' % header]
+def probe_source(header_text, table):
+    lines = [header_text]
     for cls in order(table):
         name = PROBE + cls
         lines.append("struct %s : %s { %s(const OSMetaClass *); virtual void rzwKey(); };\nvoid %s::rzwKey() {}"
@@ -84,14 +84,14 @@ def all_pure(table, cls):
     return pure
 
 
-def compare(table, vtables, private=frozenset()):
+def compare(table, vtables, private=frozenset(), pure_named=False):
     errors = []
     for cls in order(table):
         want, got = expand(table, cls), vtables[cls]
         if len(want) != len(got):
             errors.append("%s: %d slots, KDK has %d" % (cls, len(got), len(want)))
             continue
-        pure = all_pure(table, cls)
+        pure = set() if pure_named else all_pure(table, cls)
         for i, (sym, have) in enumerate(zip(want, got)):
             if not same(cls, i, sym, have, pure, private):
                 errors.append("%s slot %d: header %s, KDK %s" % (cls, i, have, sym))
@@ -106,11 +106,16 @@ def main():
     args = parser.parse_args()
     with open(args.table) as handle:
         table = json.load(handle)
-    vtables = ir_vtables(emit_ir(probe_source(args.header, table), ["-I."]))
-    errors = compare(table, vtables, load_private(args.private))
+    with open(args.header) as handle:
+        header = handle.read()
+    private = load_private(args.private)
+    errors = compare(table, ir_vtables(emit_ir(probe_source(header, table))), private)
+    # A pure slot has no symbol, so a second pass drops "= 0" to compare the names of those too.
+    named = header.replace(" = 0;", ";")
+    errors += compare(table, ir_vtables(emit_ir(probe_source(named, table))), private, pure_named=True)
     for line in errors[:40]:
         print(line)
-    print("%d classes, %d slots, %d mismatches"
+    print("%d classes, %d slots (pure ones by name too), %d mismatches"
           % (len(table["classes"]), sum(c["slots"] for c in table["classes"].values()), len(errors)))
     sys.exit(1 if errors else 0)
 

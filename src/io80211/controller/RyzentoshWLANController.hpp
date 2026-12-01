@@ -4,7 +4,7 @@
 
 #include "../abi/Family.hpp"
 
-// Skeleton: proves the Family ABI headers link. It matches no device and start() declines.
+// Skeleton: proves the Family ABI headers compile. It matches no device and start() declines.
 class RyzentoshWLANController : public IO80211Controller {
     OSDeclareDefaultStructors(RyzentoshWLANController)
 
@@ -14,7 +14,7 @@ public:
 
     IOReturn getHardwareAddress(IOEthernetAddress *address) override;
 
-    bool isCommandProhibited(int command) override;
+    IOReturn isCommandProhibited(int command) override;
     IOReturn handleCardSpecific(IO80211SkywalkInterface *interface, unsigned long command, void *data,
                                 bool isSet) override;
     IOReturn getDRIVER_VERSION(IO80211SkywalkInterface *interface, apple80211_version_data *data) override;

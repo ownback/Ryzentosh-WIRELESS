@@ -1,4 +1,5 @@
 {
+ "_license": "GPL-3.0-only",
  "build": "25G241",
  "classes": {
   "IO80211AWDLProtocol": {
@@ -2363,6 +2364,10 @@
    "super": "IOSkywalkPacketQueue",
    "unnamed": []
   }
+ },
+ "kernel_uuid": "1291D44A-C0CD-3AC7-A9E4-CA2749B33959",
+ "source_uuids": {
+  "AppleBCMWLANCoreMac": "D09C7323-1C09-36E3-B8C1-B58E52F48537"
  },
  "uuids": {
   "IO80211Family": "4184F404-9547-3499-A311-C1920829EA25",

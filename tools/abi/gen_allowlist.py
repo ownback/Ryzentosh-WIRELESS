@@ -19,7 +19,8 @@ def generate(table):
     out += ["};", "", "constexpr ClassSize kClasses[] = {"]
     out += ['    {"%s", %d},' % (c, i["size"]) for c, i in sorted(table["classes"].items())]
     out += ["};", "", "constexpr Allowed kAllowed[] = {",
-            '    {"%s", kFamilies, sizeof(kFamilies) / sizeof(kFamilies[0]), kClasses,' % table["build"],
+            '    {"%s", "%s", kFamilies, sizeof(kFamilies) / sizeof(kFamilies[0]), kClasses,'
+            % (table["build"], table["kernel_uuid"]),
             "     sizeof(kClasses) / sizeof(kClasses[0])},", "};", "", "} // namespace abi", "} // namespace rzw", "",
             "#endif", ""]
     return "\n".join(out)

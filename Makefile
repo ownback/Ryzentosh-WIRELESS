@@ -21,8 +21,8 @@ HPP     := $(shell find src -name '*.hpp')
 OBJ     := $(CPP:src/%.cpp=$(BUILD)/kext/%.o) $(BUILD)/kext/kmod_info.o
 KEXT    := $(BUILD)/RyzentoshWireless.kext
 
-.PHONY: all test layout abi-fresh generate kext validate clean
-all: test layout kext
+.PHONY: all test layout abi-fresh generate kext symbols clean
+all: test layout kext symbols
 
 generate:
 	$(PYTHON) tools/abi/gen_headers.py $(ABI) abi/returns.json -o src/io80211/abi/Family.hpp
@@ -67,6 +67,10 @@ $(KEXT): $(OBJ) src/Info.plist
 	  -o $@/Contents/MacOS/RyzentoshWireless
 	cp src/Info.plist $@/Contents/Info.plist
 	plutil -lint -s $@/Contents/Info.plist
+
+# Every undefined symbol is exported by a library Info.plist declares (needs the KDK).
+symbols: $(KEXT)
+	$(PYTHON) tools/abi/check_symbols.py $(KEXT) $(KDK) --private abi/sdk_private_slots.json
 
 clean:
 	rm -rf $(BUILD)

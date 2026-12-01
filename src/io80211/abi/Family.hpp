@@ -11,8 +11,12 @@
 #include <libkern/c++/OSObject.h>
 #include <IOKit/IOReportTypes.h>
 
-// Return type of a method nobody has verified. Incomplete on purpose.
-class RZWUnverified;
+// Return type of a method nobody has verified: private, and defined nowhere.
+class RZWUnverified {
+    RZWUnverified();
+    RZWUnverified(const RZWUnverified &);
+    ~RZWUnverified();
+};
 
 class IOSkywalkInterface;
 class IOSkywalkNetworkInterface;
@@ -802,7 +806,7 @@ public:
     virtual IOReturn getHardwareAddress(IOEthernetAddress*) override; // 356
     virtual IOReturn setMulticastMode(bool) override; // 358
     virtual IOReturn setPromiscuousMode(bool) override; // 360
-    virtual bool isCommandProhibited(int) = 0; // 394
+    virtual IOReturn isCommandProhibited(int) = 0; // 394
     virtual RZWUnverified createWorkQueue(); // 395
     virtual RZWUnverified debugStateInit(); // 396
     virtual RZWUnverified getWorkQueue() const; // 397

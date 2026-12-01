@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Generate src/io80211/abi/Family<build>.hpp from abi/<build>.json.
+"""Generate src/io80211/abi/Family.hpp from abi/<build>.json.
 
 A mangled name has no return type. Methods of public SDK classes take theirs from
-clang's own view of the SDK headers; every other method returns RZWUnverified, an
-incomplete class, until abi/returns.json gives a verified type with its evidence.
-Calling or overriding an unverified method doesn't compile.
+clang's own view of the SDK headers; every other method returns RZWUnverified, which
+nothing outside can construct or destroy, until abi/returns.json gives a verified type
+with its evidence. Calling or implementing an unverified method doesn't compile.
 """
 import argparse
 import json
@@ -14,15 +14,13 @@ import re
 import subprocess
 import sys
 
-from extract import expand
-
 PRIMITIVE = {"unsigned", "int", "long", "short", "char", "bool", "void", "const", "signed", "double", "float"}
 SDK_ROOTS = {
     "IOService": "IOKit/IOService.h", "IOEthernetController": "IOKit/network/IOEthernetController.h",
     "IOEventSource": "IOKit/IOEventSource.h", "IOCommand": "IOKit/IOCommand.h",
     "IOWorkLoop": "IOKit/IOWorkLoop.h", "OSObject": "libkern/c++/OSObject.h",
 }
-# Types passed by value that the code passes in an integer register (see returns.json "enums").
+# Flags for a syntax pass over the kernel headers.
 KFLAGS = ["-std=gnu++17", "-arch", "x86_64", "-mkernel", "-fapple-kext", "-fno-rtti", "-fno-exceptions",
           "-nostdinc", "-DKERNEL", "-DKERNEL_PRIVATE", "-Wno-deprecated-declarations", "-w"]
 
@@ -164,7 +162,9 @@ def generate(table, returns, sdk_known):
            "#ifndef RZW_ABI_FAMILY_HPP", "#define RZW_ABI_FAMILY_HPP", ""]
     out += ["#include <%s>" % SDK_ROOTS[r] for r in sorted({root_of(table, c) for c in table["classes"]})]
     out += ["#include <%s>" % h for h in returns.get("_includes", [])]
-    out += ["", "// Return type of a method nobody has verified. Incomplete on purpose.", "class RZWUnverified;", ""]
+    out += ["", "// Return type of a method nobody has verified: private, and defined nowhere.",
+            "class RZWUnverified {", "    RZWUnverified();", "    RZWUnverified(const RZWUnverified &);",
+            "    ~RZWUnverified();", "};", ""]
     out += ["class %s;" % c for c in order(table)]
     out += ["enum %s : %s;" % (e, spec["type"]) for e, spec in sorted(enums.items())]
     out += ["struct %s;" % t for t in forward]

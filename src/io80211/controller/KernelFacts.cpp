@@ -45,11 +45,11 @@ bool classSize(void *, const char *name, uint32_t *size)
 
 Result checkKernel()
 {
-    char build[32] = {};
-    size_t length = sizeof(build) - 1;
-    if (sysctlbyname("kern.osversion", build, &length, nullptr, 0) != 0)
-        return {Verdict::MissingFacts, "kern.osversion"};
-    const Facts facts = {build, familyUuid, classSize, nullptr};
+    char kernelUuid[40] = {};
+    size_t length = sizeof(kernelUuid) - 1;
+    if (sysctlbyname("kern.uuid", kernelUuid, &length, nullptr, 0) != 0)
+        return {Verdict::MissingFacts, "kern.uuid"};
+    const Facts facts = {kernelUuid, familyUuid, classSize, nullptr};
     return check(facts, kAllowed, sizeof(kAllowed) / sizeof(kAllowed[0]));
 }
 

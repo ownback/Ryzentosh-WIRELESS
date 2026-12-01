@@ -99,6 +99,8 @@ class Table(unittest.TestCase):
                 continue
             self.assertIn(sym, known)
             self.assertTrue(entry["type"] and entry["evidence"], sym)
+            self.assertRegex(entry["site"], r" at 0x[0-9a-f]+", sym)
+            self.assertIn("IO80211Controller", entry["receiver"], sym)
 
     def test_allowlist_is_current(self):
         with open(os.path.join(ROOT, "src/io80211/guard/Allowlist.hpp")) as handle:
@@ -135,9 +137,23 @@ class Layout(unittest.TestCase):
         return subprocess.run(cmd, input=source, text=True, capture_output=True, cwd=ROOT).returncode == 0
 
     def test_unverified_methods_cannot_be_called_or_overridden(self):
-        self.assertTrue(self.compiles("bool f(IO80211Controller *c) { return c->isCommandProhibited(1); }"))
+        self.assertTrue(self.compiles("IOReturn f(IO80211Controller *c) { return c->isCommandProhibited(1); }"))
         self.assertFalse(self.compiles("void f(IO80211Controller *c) { c->debugStateInit(); }"))
         self.assertFalse(self.compiles("struct T : IO80211Controller { int debugStateInit() override; };"))
+        self.assertFalse(self.compiles("class RZWUnverified {};"))
+        for body in ("return {};", "return RZWUnverified();", "return IO80211Controller::debugStateInit();"):
+            self.assertFalse(self.compiles("struct T : IO80211Controller { RZWUnverified debugStateInit() override "
+                                           "{ %s } };" % body), body)
+        self.assertFalse(self.compiles("struct T : IO80211Controller { bool isCommandProhibited(int) override; };"))
+
+    def test_bundle_id_and_version_agree(self):
+        import plistlib
+        with open(os.path.join(ROOT, "src/Info.plist"), "rb") as handle:
+            info = plistlib.load(handle)
+        with open(os.path.join(ROOT, "src/kmod_info.c")) as handle:
+            decl = 'KMOD_EXPLICIT_DECL(%s, "%s"' % (info["CFBundleIdentifier"], info["CFBundleVersion"])
+            self.assertIn(decl, handle.read())
+        self.assertNotIn("IOKitPersonalities", info)
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ namespace abi {
 enum class Verdict : uint32_t {
     Accepted = 0,
     MissingFacts,
-    WrongBuild,
+    WrongKernel,
     WrongFamily,
     WrongClassSize,
 };
@@ -34,7 +34,8 @@ struct Family {
 
 // One supported build: everything must match.
 struct Allowed {
-    const char *build;
+    const char *build; // a label; kern.osversion is empty until launchd sets it
+    const char *kernelUuid;
     const Family *families;
     size_t familyCount;
     const ClassSize *classes;
@@ -43,7 +44,7 @@ struct Allowed {
 
 // What the running kernel says. A null callback result means "unknown" and declines.
 struct Facts {
-    const char *build;
+    const char *kernelUuid;
     bool (*familyUuid)(void *context, const char *bundle, Uuid *uuid);
     bool (*classSize)(void *context, const char *name, uint32_t *size);
     void *context;

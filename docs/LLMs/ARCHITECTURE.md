@@ -4,8 +4,8 @@ Maintained by repo-cartographer. W2 (issue #5) only; the rest follows ADR-0001.
 
 ## Components
 - `abi/25G241.json`: facts read from the KDK (class, superclass, size, vtable slot symbols). `abi/returns.json`: verified return types with evidence. `abi/sdk_private_slots.json`: four IONetworkController slots the public SDK calls reserved.
-- `tools/abi`: `extract.py` (KDK → table), `gen_headers.py` (table → `src/io80211/abi/Family.hpp`), `gen_allowlist.py` (table → guard allowlist), `check_layout.py` (clang's vtables vs the table).
-- `src/io80211/abi/Family.hpp`: generated. A method without a verified return type returns `RZWUnverified`, an incomplete class, so it can't be called or overridden.
+- `tools/abi`: `extract.py` (KDK → table), `gen_headers.py` (table → `src/io80211/abi/Family.hpp`), `gen_allowlist.py` (table → guard allowlist), `check_layout.py` (clang's vtables vs the table), `check_symbols.py` (undefined symbols vs declared libraries).
+- `src/io80211/abi/Family.hpp`: generated. A method without a verified return type returns `RZWUnverified`, a class nobody can construct or destroy, so it can't be called or implemented.
 - `src/io80211/guard`: `AbiGuard` (pure, host-tested) and the generated `Allowlist.hpp`.
 - `src/io80211/controller`: `KernelFacts` (kernel side of the guard) and the skeleton `RyzentoshWLANController`.
 
@@ -13,4 +13,4 @@ Maintained by repo-cartographer. W2 (issue #5) only; the rest follows ADR-0001.
 None yet: `src/Info.plist` has no IOKitPersonalities, so the kext matches nothing.
 
 ## Build targets
-`make test` (host), `make layout` (needs the SDK), `make abi-fresh` (needs the KDK), `make kext`.
+`make test` (host), `make layout` (needs the SDK), `make abi-fresh` (needs the KDK), `make kext`, `make symbols` (needs the KDK).

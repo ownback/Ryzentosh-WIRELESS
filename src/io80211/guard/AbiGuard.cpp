@@ -59,14 +59,14 @@ Result checkOne(const Facts &facts, const Allowed &allowed)
 
 Result check(const Facts &facts, const Allowed *allowed, size_t count)
 {
-    if (!facts.build || !facts.familyUuid || !facts.classSize)
+    if (!facts.kernelUuid || !*facts.kernelUuid || !facts.familyUuid || !facts.classSize)
         return {Verdict::MissingFacts, nullptr};
     for (size_t i = 0; i < count; ++i) {
-        // An entry without families or classes would accept a build unchecked.
-        if (equal(facts.build, allowed[i].build) && allowed[i].familyCount && allowed[i].classCount)
+        // An entry without families or classes would accept a kernel unchecked.
+        if (equal(facts.kernelUuid, allowed[i].kernelUuid) && allowed[i].familyCount && allowed[i].classCount)
             return checkOne(facts, allowed[i]);
     }
-    return {Verdict::WrongBuild, nullptr};
+    return {Verdict::WrongKernel, nullptr};
 }
 
 bool machoUuid(const void *image, size_t size, Uuid *uuid)
@@ -105,8 +105,8 @@ const char *verdictName(Verdict verdict)
         return "accepted";
     case Verdict::MissingFacts:
         return "missing facts";
-    case Verdict::WrongBuild:
-        return "unsupported build";
+    case Verdict::WrongKernel:
+        return "unsupported kernel";
     case Verdict::WrongFamily:
         return "unexpected family UUID";
     case Verdict::WrongClassSize:

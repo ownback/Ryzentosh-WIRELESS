@@ -4,8 +4,9 @@ Updated: 2026-12-01 (W2, issue #5) by the Project Lead (claude-opus-5-5/high). T
 
 ## In progress: W2 (#5)
 - Branch `feat/w2-io80211-abi`: ABI table, generated headers, layout check (20 classes, 4,891 slots, 0 mismatches), guard with host tests, skeleton kext that builds. Nothing loaded.
-- Open: (1) full link (`kmutil create`) not run; the guard hook refuses a command naming `/System` paths, and `kmutil print-diagnostics` only says "Dependencies: OK" (ownership/signature errors are the unsigned build tree). (2) Four undefined symbols, `_RESERVEDIONetworkController2..5`, aren't exported by 25G241; whether the kext linker patches those vtable slots is unproven. (3) `kmod_info.reference_list` as the source of the Family UUID is from knowledge of xnu, unverified on 25G241; without it the guard declines.
-- Next: Fable review, then W3.
+- Fable review of 7398506: CHANGES REQUESTED; its findings are fixed (isCommandProhibited is a 32-bit status, evidence names function/address/receiver, kernel UUID instead of kern.osversion, pure slots compared by name, symbol check, RZWUnverified closed). **Not re-reviewed yet.**
+- Open: (1) full link (`kmutil create`, OpenCore) not run: the guard hook refuses commands naming `/System` kernel collections; needs the Orchestrator. (2) `_RESERVEDIONetworkController2..5` aren't exported; patching unproven (W3 entry gate). (3) `kern.uuid` being set before our probe is inferred; KDK and live UUID are equal.
+- Plan additions: `docs/LLMs/PLAN-W3-W6.md`. Next: re-review, then W3.
 
 ## Phase
 Research → ADR (RB-W1, WIRELESS#3). No kext code yet.
