@@ -10,6 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, "tools/abi"))
 
 import check_layout  # noqa: E402
+import check_symbols  # noqa: E402
 import extract  # noqa: E402
 import gen_allowlist  # noqa: E402
 import gen_headers  # noqa: E402
@@ -105,6 +106,21 @@ class Table(unittest.TestCase):
     def test_allowlist_is_current(self):
         with open(os.path.join(ROOT, "src/io80211/guard/Allowlist.hpp")) as handle:
             self.assertEqual(handle.read(), gen_allowlist.generate(table()))
+
+
+class Symbols(unittest.TestCase):
+    def test_exactly_the_listed_symbols_may_be_missing(self):
+        listed = check_symbols.reserved(os.path.join(ROOT, "abi/sdk_private_slots.json"))
+        self.assertEqual(len(listed), 4)
+        self.assertTrue(check_symbols.verdict(listed, listed)[1])
+        one = sorted(listed)[0]
+        for missing, reported in ((listed | {"_bogus"}, "unresolved: _bogus"),
+                                  (listed - {one}, "listed but not unresolved: " + one),
+                                  (set(), "listed but not unresolved: " + one)):
+            lines, good = check_symbols.verdict(missing, listed)
+            self.assertFalse(good)
+            self.assertIn(reported, lines)
+        self.assertFalse(check_symbols.verdict(listed, set())[1])
 
 
 class Layout(unittest.TestCase):

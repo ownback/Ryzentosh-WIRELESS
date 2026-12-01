@@ -33,11 +33,14 @@ public:
     // Queues a piece of firmware; returns once the memory is free again.
     virtual bool scatter(const uint8_t *data, size_t size) = 0;
 
-    // Stops traffic, interrupts and MCU waiters. Buffers the hardware may still write stay
+    // May be called in any state. Stops traffic, interrupts and MCU waiters. Buffers the hardware may still write stay
     // mapped until prepareDma has stopped DMA.
     virtual void quiesce() = 0;
     // Stops DMA, empties and refills the rings, starts DMA and interrupts.
     virtual bool prepareDma() = 0;
+    // Interrupts off and DMA stopped for good; the buffers may be unmapped afterwards. Also
+    // after a failed prepareDma, and when the device is gone.
+    virtual void halt() = 0;
 
 protected:
     ~ChipAccess() = default;

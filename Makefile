@@ -30,9 +30,10 @@ generate:
 	$(PYTHON) tools/abi/gen_headers.py $(ABI) abi/returns.json -o src/io80211/abi/Family.hpp
 	$(PYTHON) tools/abi/gen_allowlist.py $(ABI) -o src/io80211/guard/Allowlist.hpp
 
-test: $(BUILD)/abi_guard_test $(BUILD)/chip_test
+test: $(BUILD)/abi_guard_test $(BUILD)/chip_test $(BUILD)/bringup_test
 	$(BUILD)/abi_guard_test
 	$(BUILD)/chip_test
+	$(BUILD)/bringup_test
 	$(PYTHON) -m unittest discover -s tests/abi -p 'test_*.py'
 
 $(BUILD)/abi_guard_test: src/io80211/guard/AbiGuard.cpp tests/host/abi_guard_test.cpp $(HPP)
@@ -40,10 +41,10 @@ $(BUILD)/abi_guard_test: src/io80211/guard/AbiGuard.cpp tests/host/abi_guard_tes
 	$(CXX) -std=gnu++17 $(WARN) -Wconversion -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
 	  src/io80211/guard/AbiGuard.cpp tests/host/abi_guard_test.cpp -o $@
 
-$(BUILD)/chip_test: $(LOGIC) tests/host/chip_test.cpp $(HPP)
+$(BUILD)/chip_test $(BUILD)/bringup_test: $(BUILD)/%: tests/host/%.cpp $(LOGIC) $(HPP)
 	@mkdir -p $(dir $@)
 	$(CXX) -std=gnu++17 $(WARN) -Wconversion -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
-	  $(LOGIC) tests/host/chip_test.cpp -o $@
+	  $(LOGIC) $< -o $@
 
 # The committed headers match the KDK vtables, slot by slot (needs the SDK only).
 layout:

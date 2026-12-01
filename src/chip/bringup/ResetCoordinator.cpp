@@ -9,7 +9,7 @@ ChipAction ResetCoordinator::begin(ChipAction action)
     state_ = ChipState::Working;
     ++generation_;
     ++attempts_;
-    ranBefore_ = true;
+    last_ = action;
     return action;
 }
 
@@ -19,7 +19,6 @@ ChipAction ResetCoordinator::start()
         return ChipAction::None;
     attempts_ = 0;
     recentCount_ = recentNext_ = 0;
-    ranBefore_ = false;
     return begin(ChipAction::Start);
 }
 
@@ -35,7 +34,7 @@ ChipAction ResetCoordinator::stop()
     case ChipState::Waiting:
     case ChipState::Failed:
         state_ = ChipState::Stopped;
-        return ChipAction::None; // a failed bringUp has already quiesced the chip
+        return ChipAction::None; // a failed bringUp has already halted the chip
     case ChipState::Stopped:
     case ChipState::Stopping:
         break;
@@ -87,7 +86,7 @@ ChipAction ResetCoordinator::retry(uint64_t nowMs)
 {
     if (state_ != ChipState::Waiting || nowMs < retryAt_)
         return ChipAction::None;
-    return begin(ranBefore_ && resets_ ? ChipAction::Reset : ChipAction::Start);
+    return begin(last_);
 }
 
 } // namespace chip

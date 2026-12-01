@@ -5,7 +5,7 @@ Ryzentosh-WIRELESS, Copyright (c) 2026 ownback and the Ryzentosh contributors. L
 ## Linux mt76 driver, v6.18 (files listed in PROVENANCE.md)
 
 Copyright (C) 2016 Felix Fietkau <nbd@nbd.name>
-Copyright (C) 2020, 2022 MediaTek Inc.
+Copyright (C) 2020, 2021, 2022, 2023 MediaTek Inc.
 
 ISC License
 

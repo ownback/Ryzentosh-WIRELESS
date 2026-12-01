@@ -97,6 +97,8 @@ static void testCheck()
     CHECK(check(facts, &empty, 1).verdict == Verdict::WrongKernel);
     const Facts noCallback = {kKernel, nullptr, hostSize, &good};
     CHECK(check(noCallback, kAllowed, 1).verdict == Verdict::MissingFacts);
+    CHECK(!std::strcmp(check(noCallback, kAllowed, 1).subject, "no callback"));
+    CHECK(!std::strcmp(run(good, nullptr).subject, "kern.uuid"));
 }
 
 static void put32(std::vector<uint8_t> &out, uint32_t value)

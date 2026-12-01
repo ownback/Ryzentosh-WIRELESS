@@ -198,9 +198,10 @@ Step identify(ChipAccess &chip, BringupResult *result)
 }
 
 Step run(ChipAccess &chip, BringupMode mode, const FirmwarePlan &patch, const FirmwarePlan &ram,
-         BringupResult *result)
+         BringupResult *result, bool *touched)
 {
     Step step;
+    *touched = mode == BringupMode::Reset;
     if (mode == BringupMode::First) {
         step = own(chip, reg::kOwnSet, reg::kOwnByFirmware, BringupError::FirmwareOwnTimeout);
         if (step.ok())
@@ -214,8 +215,10 @@ Step run(ChipAccess &chip, BringupMode mode, const FirmwarePlan &patch, const Fi
         if (step.ok())
             chip.quiesce();
     }
-    if (step.ok())
-        step = resetWifi(chip);
+    if (!step.ok())
+        return step;
+    *touched = true;
+    step = resetWifi(chip);
     if (step.ok() && !chip.prepareDma())
         step = {BringupError::DmaFailed, 0};
     if (step.ok()) {
@@ -236,11 +239,14 @@ Step run(ChipAccess &chip, BringupMode mode, const FirmwarePlan &patch, const Fi
 BringupResult bringUp(ChipAccess &chip, BringupMode mode, const FirmwarePlan &patch, const FirmwarePlan &ram)
 {
     BringupResult result = {BringupError::None, 0, 0, 0, false};
-    const Step step = run(chip, mode, patch, ram, &result);
+    bool touched = false;
+    const Step step = run(chip, mode, patch, ram, &result, &touched);
     result.error = step.error;
     result.detail = step.detail;
-    if (!step.ok())
-        chip.quiesce(); // a half-started chip must not interrupt or move data
+    if (!step.ok() && touched) { // a half-started chip must not interrupt or move data
+        chip.quiesce();
+        chip.halt();
+    }
     return result;
 }
 

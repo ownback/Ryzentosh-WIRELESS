@@ -26,7 +26,7 @@ enum class ChipAction : uint8_t {
     Start,  // run bringUp(First)
     Reset,  // run bringUp(Reset)
     Cancel, // make the running bringUp return
-    Halt,   // quiesce the chip
+    Halt,   // stop the running chip: ChipAccess::quiesce and halt
 };
 
 class ResetCoordinator {
@@ -60,7 +60,7 @@ private:
     ChipAction begin(ChipAction action);
 
     ChipState state_ = ChipState::Stopped;
-    bool ranBefore_ = false; // the chip has been started since stop(): retry with a reset
+    ChipAction last_ = ChipAction::None; // what a retry repeats
     uint32_t generation_ = 0;
     uint32_t attempts_ = 0;
     uint64_t retryAt_ = 0;
