@@ -1,6 +1,16 @@
 # STATE: Ryzentosh-WIRELESS
 
-Updated: 2026-11-27 ~23:50 by the Project Lead for WIRELESS#3 (claude-opus-5-5/high).
+Updated: 2026-12-01 (W2, issue #5) by the Project Lead (claude-opus-5-5/high). The research state is on PR #17.
+
+## In progress: W2 (#5)
+- Branch `feat/w2-io80211-abi`: ABI table, generated headers, layout check (20 classes, 4,891 slots, 0 mismatches), guard with host tests, skeleton kext that builds. Nothing loaded.
+- Fable review of 7398506: CHANGES REQUESTED, fixed. Delta re-review of af2499e: **APPROVE WITH CONDITIONS**; its seven findings are fixed or worded down (isCommandProhibited evidence names the interface hop, decline line names the fact, symbol check asserts the listed four, RZWUnverified limit stated).
+- Link, OpenCore path: **passes** offline (TestKextInject from OpenCorePkg ebea824 on a copy of the boot KC, copies and output deleted; the recorded slot output is in PR #18). It matches the log's symbol addresses in all 441 externally bound slots of `RyzentoshWLANController`; the four reserved slots hold the addresses of IONetworkController's outputStart, setInputPacketPollingEnable, pollInputPackets, networkInterfaceNotification. Nothing was booted.
+- The negative control proves little: OpenCore resolves an unknown symbol to 0 and failed only because the bogus import was a call target (RIP overflow). A missing data-only import would inject with a null slot, so **`make symbols` is the only guard for that**. The tool's exit code is 255 in both runs (unrelated quirk patches), so the kext line is the result.
+- Link, kmutil path: **not proven.** `kmutil create` on the copies stops before linking ("No binaries or codeless kexts were provided", or an unrelated Apple dependency with a repository search); cause not established. The kext ships by OpenCore injection, so this only matters for an aux-KC install.
+- Open: `kmod_info.reference_list` as the source of the Family UUIDs is unverified for an injected kext on 25G241. It fails closed: first boot would log "missing facts (com.apple.iokit.IO80211Family)".
+- Open: `kern.uuid` before our probe is inferred (ADR-0001 amendment, proposed until the first boot).
+- Plan additions: `docs/LLMs/PLAN-W3-W6.md`. Next: merge after the Orchestrator's word; W3 drafts on `feat/w3-chip-host`.
 
 ## Phase
 Research → ADR (RB-W1, WIRELESS#3). No kext code yet.

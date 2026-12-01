@@ -1,0 +1,16 @@
+{
+ "_license": "GPL-3.0-only",
+ "_comment": "Slots whose public SDK name differs from the KDK's: private methods in reserved slots. Matched by check_layout.py.",
+ "IONetworkController": {
+  "325": "outputStart",
+  "326": "setInputPacketPollingEnable",
+  "327": "pollInputPackets",
+  "328": "networkInterfaceNotification"
+ },
+ "_symbols": [
+  "__ZN19IONetworkController29_RESERVEDIONetworkController2Ev",
+  "__ZN19IONetworkController29_RESERVEDIONetworkController3Ev",
+  "__ZN19IONetworkController29_RESERVEDIONetworkController4Ev",
+  "__ZN19IONetworkController29_RESERVEDIONetworkController5Ev"
+ ]
+}

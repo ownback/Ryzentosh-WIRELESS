@@ -8,3 +8,5 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Release stages: researc
 - 2026-11-27: Relicensed GPL-2.0-only → GPL-3.0-only (owner-approved), before any code existed. Reason: the AirportMtkWlan base has GPL-3.0-only files.
 - 2026-11-27: RB-W1 research findings and ADR-0001 (proposed): RyzentoshWireless.kext architecture, sources and license plan (WIRELESS#3).
 - 2026-11-27: ADR-0001 accepted; issues W2–W11 filed (#5–#14). README, CLAUDE.md and BRIEF aligned with the one-repo-one-kext layout (Ryzentosh-AIR merged in).
+- 2026-12-01: W2: 25G241 IO80211/IOSkywalk ABI table, generated headers, layout check, ABI guard and skeleton kext (WIRELESS#5).
+- 2026-12-01: W2 review fixes; plan additions for W3–W7; ADR-0001 amendment proposed (kernel UUID as the guard key).

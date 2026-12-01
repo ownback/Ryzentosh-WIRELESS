@@ -1,0 +1,84 @@
+{
+ "_license": "GPL-3.0-only",
+ "_comment": "Verified return types, 25G241 x86_64. 'site' is a function and address; 'receiver' is the class of the object there. Controller and interface vtables overlap in index range, so a call offset alone proves nothing.",
+ "_enums": {},
+ "_sdk_types": [
+  "IOReportChannelList",
+  "IOReturn"
+ ],
+ "_includes": [
+  "IOKit/IOReportTypes.h"
+ ],
+ "__ZN17IO80211Controller19isCommandProhibitedEi": {
+  "type": "IOReturn",
+  "site": "IO80211Family __ZN23IO80211SkywalkInterface19isCommandProhibitedEi at 0x176be2 (movq 0xc50) and 0x176bf4 (jmpq); AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore19isCommandProhibitedEi at 0xa4156",
+  "receiver": "IO80211Controller, from IO80211SkywalkInterface::getController at 0x176bd9",
+  "evidence": "0 means allowed. The interface method tail-jumps here, so eax passes through unchanged; its caller apple80211getSSID (call at 0xdf69a, receiver IO80211SkywalkInterface, not the controller) tests all of eax and returns it as the ioctl result. The implementation returns 0x3a or tail-calls isRejectingCommands, which returns 0xe0821801, 0xe0821802, 0xe0823802"
+ },
+ "__ZN17IO80211Controller18handleCardSpecificEP23IO80211SkywalkInterfacemPvb": {
+  "type": "IOReturn",
+  "site": "IO80211Family apple80211RouteExternal at 0x1e9dcb and apple80211RouteInternal at 0x1ea09d; AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore18handleCardSpecificEP23IO80211SkywalkInterfacemPvb at 0xa6676",
+  "receiver": "IO80211Controller (via AppleBCMWLANCore)",
+  "evidence": "both callers keep eax as a 32-bit value"
+ },
+ "__ZN17IO80211Controller17getDRIVER_VERSIONEP23IO80211SkywalkInterfaceP23apple80211_version_data": {
+  "type": "IOReturn",
+  "site": "AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore17getDRIVER_VERSIONEP23IO80211SkywalkInterfaceP23apple80211_version_data at 0xa7a32",
+  "receiver": "IO80211Controller (via AppleBCMWLANCore)",
+  "evidence": "32-bit status in eax, zero on success"
+ },
+ "__ZN17IO80211Controller19getHARDWARE_VERSIONEP23IO80211SkywalkInterfaceP23apple80211_version_data": {
+  "type": "IOReturn",
+  "site": "AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore19getHARDWARE_VERSIONEP23IO80211SkywalkInterfaceP23apple80211_version_data at 0xa7ad6",
+  "receiver": "IO80211Controller (via AppleBCMWLANCore)",
+  "evidence": "32-bit status in eax, zero on success"
+ },
+ "__ZN17IO80211Controller20getCARD_CAPABILITIESEP23IO80211SkywalkInterfaceP26apple80211_capability_data": {
+  "type": "IOReturn",
+  "site": "AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore20getCARD_CAPABILITIESEP23IO80211SkywalkInterfaceP26apple80211_capability_data at 0xa8076",
+  "receiver": "IO80211Controller (via AppleBCMWLANCore)",
+  "evidence": "32-bit status in eax, zero on success"
+ },
+ "__ZN17IO80211Controller8getPOWEREP23IO80211SkywalkInterfaceP21apple80211_power_data": {
+  "type": "IOReturn",
+  "site": "AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore8getPOWEREP23IO80211SkywalkInterfaceP21apple80211_power_data at 0xa8d84",
+  "receiver": "IO80211Controller (via AppleBCMWLANCore)",
+  "evidence": "32-bit status in eax, zero on success"
+ },
+ "__ZN17IO80211Controller8setPOWEREP23IO80211SkywalkInterfaceP21apple80211_power_data": {
+  "type": "IOReturn",
+  "site": "AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore8setPOWEREP23IO80211SkywalkInterfaceP21apple80211_power_data at 0xc425a",
+  "receiver": "IO80211Controller (via AppleBCMWLANCore)",
+  "evidence": "32-bit status in eax, zero on success"
+ },
+ "__ZN17IO80211Controller15getCOUNTRY_CODEEP23IO80211SkywalkInterfaceP28apple80211_country_code_data": {
+  "type": "IOReturn",
+  "site": "AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore15getCOUNTRY_CODEEP23IO80211SkywalkInterfaceP28apple80211_country_code_data at 0xe3714",
+  "receiver": "IO80211Controller (via AppleBCMWLANCore)",
+  "evidence": "32-bit status in eax, zero on success"
+ },
+ "__ZN17IO80211Controller15setCOUNTRY_CODEEP23IO80211SkywalkInterfaceP28apple80211_country_code_data": {
+  "type": "IOReturn",
+  "site": "AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore15setCOUNTRY_CODEEP23IO80211SkywalkInterfaceP28apple80211_country_code_data at 0xc871c",
+  "receiver": "IO80211Controller (via AppleBCMWLANCore)",
+  "evidence": "32-bit status in eax, zero on success"
+ },
+ "__ZN17IO80211Controller17setGET_DEBUG_INFOEP23IO80211SkywalkInterfaceP24apple80211_debug_command": {
+  "type": "IOReturn",
+  "site": "AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore17setGET_DEBUG_INFOEP23IO80211SkywalkInterfaceP24apple80211_debug_command at 0xf8ea6",
+  "receiver": "IO80211Controller (via AppleBCMWLANCore)",
+  "evidence": "32-bit status in eax, zero on success"
+ },
+ "__ZNK17IO80211Controller9getLoggerEv": {
+  "type": "OSObject *",
+  "site": "AppleBCMWLANCoreMac __ZNK16AppleBCMWLANCore9getLoggerEv at 0x52d50",
+  "receiver": "IO80211Controller (via AppleBCMWLANCore)",
+  "evidence": "64-bit pointer load in rax; the pointee class is not verified"
+ },
+ "__ZN17IO80211Controller26getFaultReporterFromDriverEv": {
+  "type": "OSObject *",
+  "site": "AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore26getFaultReporterFromDriverEv at 0x495a4",
+  "receiver": "IO80211Controller (via AppleBCMWLANCore)",
+  "evidence": "64-bit pointer load in rax; the pointee class is not verified"
+ }
+}
