@@ -16,7 +16,7 @@ reports are cited as reports, not as facts.
    B's BT pair replaces the whole BT stack. The Wi-Fi change is the part we already know can be worse (2.3.3).
 5. **Candidate D** = MtkWirelessWifi 1.1.3 without `amtk_awdl_offchan=0` + the AirportMtk BT pair. **C′** = 1.1.3 with
    only that boot-arg removed. By code reading (not measured) these are the only prepared options where AWDL can run while
-   the AP stays on ch 52. Neither was part of the independent review.
+   the AP stays on ch 52. Their own review is in section 12 (C′ GO with conditions, D NO-GO for now).
 
 ## 2. Map of our gaps to upstream
 
@@ -107,7 +107,9 @@ bluetoothd args in that order.
 ## 7. D and C′: code reading, not measurement
 
 Tag `v1.1.3` of MtkWireless = `424f976` (GitHub ref API, 2026-12-01; the release assets carry 14:35:41Z, right after that
-commit; not checked against the live binary). The MtkWireless issues #10 and #11 were read on GitHub that day. `amtk_awdl_offchan`
+commit). Upstream announced a 1.1.3 about 2 h 50 min **before** that commit and then moved the tag and replaced the assets, so two
+different 1.1.3 builds existed. Ours is the later one: the zip digest in Ryzentosh-EFI's KEXTS.md (`1e6a2403…`) equals the current asset's,
+and the live driver publishes counters that `424f976` introduced. Source identity isn't byte-proven (no rebuild). The MtkWireless issues #10 and #11 were read on GitHub that day. `amtk_awdl_offchan`
 defaults to on (`MtkMwx.cpp:11006`); with it off, off-channel reservations fail (`:11620`). When on: Null frame with PM=1 to the AP
 (`:11172`, `:11196`), a ≥2 ms guard, a 300 ms cap (`:11626`), wake on idle (`:11225`). DFS and passive channels stay refused
 (`:11252`), so AWDL visits non-DFS channels while the AP is on 52. **Known costs:** MtkWireless#11 (Wi-Fi speed roughly halved
@@ -131,9 +133,16 @@ on the same channel. Always power the machine fully off between drivers.
 | partial | B adds nothing over T1 | 1.1.3; collect the logs; D, then W6 | the BT swap alone doesn't close the gap |
 | any | Wi-Fi equal to 1.1.3, no BT gain | 1.1.3 | no reason to change a measured-good Wi-Fi driver |
 
-**D and C′ were outside the independent review**: they need a review of their own before they are staged.
+**C′ and D after their own review (section 12):**
 
-If the owner must keep ch 52: skip AirDrop in B, and test **C′/D** (off-channel, after their own review) instead.
+| Candidate | Review | When | Keep / stop |
+|---|---|---|---|
+| C′ (1.1.3, `amtk_awdl_offchan` removed), AP **stays on ch 52** | GO with conditions | second test, own boot; own baseline on ch 52 first | keep only if AirDrop works and speed, RPM and ping are not worse than 1.1.3 on ch 52; stop at once on association loss, a stuck power-save flag, a full reset, or AWDL on channel 149 |
+| D (1.1.3 Wi-Fi + AirportMtk BT pair) | **NO-GO for now** | not staged | revisit after the panic reports are traced and the USB hook is scoped or the risk is explicitly accepted by the owner |
+
+Where the rows above suggest D, read "D once its blockers are cleared".
+
+If the owner must keep ch 52: skip AirDrop in B, and test **C′** (off-channel) instead.
 
 ## 9. Correction to RB-W1 and ADR-0001 (component 8, W8)
 
@@ -195,3 +204,40 @@ Conditions: never co-load BlueToolFixup, MtkWirelessBT or MtkWirelessWifi with B
 `-smbtcompatoff`, `amtk_awdl_amsdu=0`); only keyboard and mouse on USB; confirm Wi-Fi (en1 on this machine) works before AirDrop.
 Not verified: IOSkywalk enqueue semantics, IO80211Family's handling of the unsupported returns, installer scripts, firmware blobs,
 v2.3.5 outside the diff.
+
+## 12. Independent review of C′ and D (claude-fable-5-2, a second reviewer)
+
+Source and read-only system reading, nothing changed or tested. `M` = MtkWireless `MtkMwx.cpp`, `A` = `AirportMtkAwdlInterface.cpp` at `424f976`.
+
+**C′: GO with conditions.**
+1. High (functional): the radio leaves 2 ms after the PM=1 null frame is *queued*; no TX status or ACK is checked (M:11172-11194, 11217-11218,
+   11621-11626). Under upload the AP may not have heard it, and some APs disassociate. WIRELESS#1's mechanism is narrowed, not closed.
+   `MTKAWDLInfraPSFailed` stays 0 in that case.
+2. High (cost): with the arg and the AP on ch 52, AWDL is **entirely off** today (live: 0 ROC submissions, 0 grants), not "kept on the AP
+   channel". C′ turns it into off-channel visits from boot on: one per 700 ms when idle (A:3775-3854), uncapped when busy (A:3805-3807),
+   at most 300 ms each, with no minimum on-channel dwell found. Third-party: about 200 ms per visit and roughly half throughput on 1.1.2 (#11).
+3. Medium (inferred): the PM flag can stay stuck; no watchdog (M:8522-8526 then marks every uplink frame PM=1 and the AP buffers downlink).
+   Cleared by toggling Wi-Fi.
+4. No panic or deadlock found. Scans and joins refuse off-channel; auto-reset clears the flag.
+5. Channel 149 isn't blocked by the driver (static table, A:660 lists 6/44/149); whether macOS schedules it for DE is not established.
+6. Third-party (#11): one spontaneous disconnect until reboot on 1.1.3 defaults; AirDrop at 1–2 MB/s.
+
+Conditions: record the 1.1.3 baseline first with the arg set (speed, 2 min gateway ping, ioreg dump); AP stays on 52; test idle, AirDrop open, a
+transfer, and an upload during AirDrop; stop and restore the arg on the signs above; no sleep/wake in that boot.
+What to look for: wrong = `MTKWiFiRxDeauth`/`RxDisassoc` > 0; `MTKAWDLInfraPowerSave=Yes` with `MTKAWDLROCState` "idle" over several samples
+(stuck); `MTKAWDLInfraPSSleeps` − `Wakes` > 1; `MTKAWDLInfraPSFailed`, `ROCPMBlocked`, `ROCResponseTimeouts`, `ROCSendFailed`, `ROCAbortFailed`,
+`ROCRejected` climbing; `MTKWiFiFullResets`/`SEREvents` > 0; ping spikes of 150–300 ms every 0.7 s. Working = Sleeps ≈ Wakes,
+`MTKAWDLROCGrants` ≈ `ROCSubmitted`, `MTKAWDLROCLastChannel` only 6 or 44, `MTKAWDLHostRole` = 2 near an iPhone, AirDrop both ways, deauth counters flat.
+Check `MTKAWDLROCStateObservedAtUS` advances first (stale counters).
+
+**D: NO-GO for now** (two-stack scope only). No static conflict with MtkWirelessWifi (PCI-only, no Lilu or MtkWirelessBT references, per-subsystem
+resets). Blockers: (1) third-party, the MtkWireless maintainer attributes two panics to `com.arxusion.AirportMtkBtPatcher` (2026-11-23, version and
+backtrace unknown); (2) the USB hook covers every USB device and keeps unsynchronised state. Also: a hard-coded fallback LE random address shared by all installs; `bluetoothExternalDongleFailed`/`bluetoothInternalControllerInfo` favour THIRD_PARTY_DONGLE while the patcher's
+remap favours SRS_7922, and which wins isn't established (#43's reporter sees SRS_7922 while resetting both keys each boot); MtkWirelessBT's mSBC bridge and RPA
+logic have no visible equivalent in the Airport pair. Disabling MtkWirelessBT and BlueToolFixup is mandatory: the two BT loaders share a class name and
+match score, and both patchers route `_cs_validate_page`.
+
+**What this means for B (Lead).** D's blockers 1 and 2, the shared address, the NVRAM question and the lost mSBC/RPA logic are properties of the **BT pair**, so B
+has them too. Reviewer 1 rated B GO with conditions knowing finding 2 (medium) but not finding 1, the NVRAM question or the mSBC point. The
+panic report predates v2.3.5; upstream closed BT panics #14–#16 and #18 (USB descriptor handling) in v2.2.2/v2.2.3, which **may** be the same
+ones, not shown. The two verdicts on one BT pair differ, so whether B is still bootable is a decision for the Orchestrator and the owner.

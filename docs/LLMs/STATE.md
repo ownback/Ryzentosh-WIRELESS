@@ -6,7 +6,7 @@ Updated: 2026-12-01 (doc review applied) by the Project Lead for WIRELESS#16 (cl
 - RB-W2 written: `docs/LLMs/re/RB-W2-airportmtk-reevaluation.md`. Candidate B = AirportMtkWlan PR #44 head a6e9098 (no #42), built and hashed; kext set in the gitignored `temp/kextset/B`. Verdict sent to the Orchestrator. ADR-0002 (proposed, recommends option 3: keep ADR-0001, interim kexts) waits for the owner.
 - Fable-5-2 review of #44 (RB-W2 §11): GO with conditions. bluetoothd read on the live system carries in-memory patches; compare pages with the CodeDirectory before citing bytes (RB-W2 §4). The two bluetoothd boot-args are needed under B and D for extended advertising (inferred).
 - Open 1.1.3 defect (one occurrence, cause unknown): download collapse after ~28 min, RB-W2 §10; add "speed after 30+ min" to every test (en1 Ierrs only recorded: ~4 % in the good state too).
-- Nothing measured. Test plan: T1 (AP on ch 44, 1.1.3, no reboot), then B; D and C′ are unreviewed and need a review first. W2–W11 on hold.
+- Nothing measured. Test plan: T1 (AP on ch 44, 1.1.3, no reboot), then B; C′ reviewed: GO with conditions, AP on ch 52, own boot (RB-W2 §12). D: NO-GO for now. D's BT-pair blockers apply to B too; open for the Orchestrator/owner. W2–W11 on hold.
 
 
 ## Phase
