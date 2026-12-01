@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Decides when the Wi-Fi subsystem is started, reset, retried or given up. Pure logic:
-// the caller serialises all calls, runs the returned action and reports its end.
+// the caller serialises all calls, runs the returned action and reports its end. Every
+// time is the same monotonic clock in milliseconds. A bring-up that never ends can't be
+// handled here; ChipAccess bounds every call so that it does.
 // A chip-wide reset would take Bluetooth down too, so there is none: after the limits
 // below Wi-Fi stays down and Bluetooth isn't touched.
 #ifndef RZW_RESET_COORDINATOR_HPP
@@ -21,6 +23,12 @@ enum class ChipState : uint8_t {
     Failed,   // given up until stop() and start()
 };
 
+enum class BringupEnd : uint8_t {
+    Ok,
+    Failed,  // worth another attempt, see bringupRetriable
+    GivenUp, // device gone, wrong chip or cancelled
+};
+
 enum class ChipAction : uint8_t {
     None,
     Start,  // run bringUp(First)
@@ -36,17 +44,20 @@ public:
     static constexpr uint64_t kResetWindowMs = 60000; // within this time
     static constexpr uint64_t kRetryMs = 1000;        // times the attempts so far
 
+    // While a stopped bring-up still winds down, start() is remembered and finished() returns
+    // the action; stop() forgets it again.
     ChipAction start();
     ChipAction stop();
 
     // The bringUp of this generation ended.
-    ChipAction finished(uint32_t generation, bool ok, uint64_t nowMs);
+    ChipAction finished(uint32_t generation, BringupEnd end, uint64_t nowMs);
 
-    // Something is wrong with the firmware that this generation started. Reports about an
-    // older one, or while a reset is under way, are stale and only counted.
+    // Something is wrong with the firmware that this generation started. During a bring-up
+    // report only what its own result can't show, such as a firmware assert: if the bring-up
+    // ends well, it is reset at once. Reports about an older generation are only counted.
     ChipAction requestReset(uint32_t generation, uint64_t nowMs);
 
-    // Call at or after retryAt().
+    // Call at or after retryAt(). If it is early, it does nothing and state() stays Waiting.
     ChipAction retry(uint64_t nowMs);
 
     // Goes up with every start, reset and retry. Tag MCU waits and interrupts with it.
@@ -58,9 +69,13 @@ public:
 
 private:
     ChipAction begin(ChipAction action);
+    ChipAction resetNow(uint64_t nowMs);
+    void forget();
 
     ChipState state_ = ChipState::Stopped;
     ChipAction last_ = ChipAction::None; // what a retry repeats
+    bool startAgain_ = false; // start() came while Stopping
+    bool faultSeen_ = false;  // a report came while Working
     uint32_t generation_ = 0;
     uint32_t attempts_ = 0;
     uint64_t retryAt_ = 0;

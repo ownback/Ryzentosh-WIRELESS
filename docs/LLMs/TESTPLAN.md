@@ -21,6 +21,8 @@ Baseline: MtkWireless 1.1.3 on the owner's machine (control plane `logs-local/ew
 | DMA: a segment is never longer than the posted length | badLength counter stays 0 | device | **needs hardware** |
 | DMA: after the busy bits clear, nothing is written any more; until then buffers stay mapped | reset under load 100 times, guard pattern in freed buffers | device | **needs hardware** |
 | DMA: a Wi-Fi reset with DMA running (mt76's order) writes nowhere else | same test, reset during a transfer | device | **needs hardware** |
+| The low half of the chip id register reads 0x7922; a Wi-Fi reset frees the ROM's patch semaphore and leaves Bluetooth alone | log at start; Bluetooth audio during 20 resets | device | **needs hardware** |
+| Every `ChipAccess` call returns within its bound (`Bringup.hpp`), also with hung firmware | pull the firmware into an assert, time stop() | device | **needs hardware** |
 | Direct channel-switch time (R2) | measured move time on our chip | device | **needs hardware** (W3), before W6 is designed |
 | Firmware headers, MCU TLVs, BA reorder, regulatory, AWDL window maths, bluetoothd signatures | unit tests | host | planned (W2-W7) |
 | IO80211/IOSkywalk ABI: guard, vtable layout, symbol resolution | `make test layout symbols abi-fresh` | host | passing (W2); OpenCore link on a KC copy passes, kmutil link unproven, not booted |

@@ -18,6 +18,8 @@ namespace {
 
 constexpr uint32_t kGone = 0xffffffff;
 constexpr uint32_t kChipId = 0x7922;
+constexpr uint32_t kCommandMs = 3000;
+constexpr uint32_t kReleaseMs = 500; // the release after an error must not hold up a stop
 constexpr int kOwnAttempts = 10;
 constexpr size_t kScatterSize = 4096;
 constexpr uint32_t kSemaphoreGet = 1, kSemaphoreRelease = 0;
@@ -95,7 +97,7 @@ Step ask(ChipAccess &chip, McuCommand command, const void *payload, size_t size,
     *status = 0;
     if (chip.cancelled())
         return {BringupError::Cancelled, 0};
-    switch (chip.command(command, payload, size, status)) {
+    switch (chip.command(command, payload, size, kCommandMs, status)) {
     case McuOutcome::Answered:
         return {};
     case McuOutcome::Timeout:
@@ -164,10 +166,11 @@ Step loadPatch(ChipAccess &chip, const FirmwarePlan &patch, bool *present)
         const uint8_t finish[4] = {}; // no CRC check
         step = order(chip, mcu::kPatchFinish, finish, sizeof(finish));
     }
-    // Released also after an error or a cancel; the first error stays.
+    // Released also after an error or a cancel, since Bluetooth's patch may need it; the first
+    // error stays.
     put32(request, kSemaphoreRelease);
-    const bool sent =
-        chip.command(mcu::kPatchSemaphore, request, sizeof(request), &status) == McuOutcome::Answered;
+    const bool sent = chip.command(mcu::kPatchSemaphore, request, sizeof(request), step.ok() ? kCommandMs : kReleaseMs,
+                                   &status) == McuOutcome::Answered;
     if (step.ok() && (!sent || status != kSemaphoreReleased))
         step = {BringupError::SemaphoreNotReleased, sent ? status : 0};
     return step;
@@ -192,9 +195,9 @@ Step identify(ChipAccess &chip, BringupResult *result)
     const uint32_t id = chip.read(reg::kChipId), revision = chip.read(reg::kRevision);
     if (id == kGone || revision == kGone)
         return {BringupError::DeviceGone, reg::kChipId};
-    result->chipId = id;
+    result->chipId = id & 0xffff; // mt76 keeps 16 bits as well
     result->revision = revision & 0xff;
-    return id == kChipId ? Step{} : Step{BringupError::WrongChip, id};
+    return result->chipId == kChipId ? Step{} : Step{BringupError::WrongChip, id};
 }
 
 Step run(ChipAccess &chip, BringupMode mode, const FirmwarePlan &patch, const FirmwarePlan &ram,
@@ -210,8 +213,10 @@ Step run(ChipAccess &chip, BringupMode mode, const FirmwarePlan &patch, const Fi
             step = identify(chip, result);
     } else {
         step = own(chip, reg::kOwnClear, 0, BringupError::DriverOwnTimeout);
-        if (step.error == BringupError::DriverOwnTimeout)
+        if (step.error == BringupError::DriverOwnTimeout) {
+            result->ownershipForced = true;
             step = {}; // firmware that hangs can't grant it: the reset below is the way out
+        }
         if (step.ok())
             chip.quiesce();
     }
@@ -238,7 +243,7 @@ Step run(ChipAccess &chip, BringupMode mode, const FirmwarePlan &patch, const Fi
 
 BringupResult bringUp(ChipAccess &chip, BringupMode mode, const FirmwarePlan &patch, const FirmwarePlan &ram)
 {
-    BringupResult result = {BringupError::None, 0, 0, 0, false};
+    BringupResult result = {BringupError::None, 0, 0, 0, false, false};
     bool touched = false;
     const Step step = run(chip, mode, patch, ram, &result, &touched);
     result.error = step.error;
@@ -248,6 +253,12 @@ BringupResult bringUp(ChipAccess &chip, BringupMode mode, const FirmwarePlan &pa
         chip.halt();
     }
     return result;
+}
+
+bool bringupRetriable(BringupError error)
+{
+    return error != BringupError::None && error != BringupError::Cancelled && error != BringupError::DeviceGone &&
+           error != BringupError::WrongChip;
 }
 
 const char *bringupErrorName(BringupError error)
