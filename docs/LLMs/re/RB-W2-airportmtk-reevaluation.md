@@ -1,0 +1,132 @@
+# RB-W2: AirportMtkWlan re-evaluated (2026-12-01): v2.3.5-awdl-beta1, PRs #42/#44, against our gaps
+
+Issue: [WIRELESS#16](https://github.com/ownback/Ryzentosh-WIRELESS/issues/16) (part of ownback/Ryzentosh#2). Builds on
+[RB-W1](RB-W1-wireless-architecture.md) and [ADR-0001](../decisions/ADR-0001-ryzentoshwireless-architecture.md).
+Author: Project Lead, claude-opus-5-5/high. Code read and built, **nothing measured on hardware yet**. Third-party
+reports are cited as reports, not as facts.
+
+## 1. Answers in short
+
+1. **Candidate B** for the test = AirportMtkWlan PR #44 head `a6e9098` (base v2.3.5 `34762cc`), built by us. Full set:
+   `AirportMtkBtPatcher` + `AirportMtkBtFw` + `AirportMtkWlan`. The official v2.3.5 zip is a verified fallback (section 5).
+2. **On an AP on DFS channel 52, no AirportMtkWlan version transmits AWDL at all** (code: section 3). AirDrop needs the AP
+   on 36–48 (44 recommended). That also explains the 2.3.3 AirDrop result that RB-W1 left open.
+3. PR #42 isn't in B. It conflicts with `main`, and v2.3.5 already bounds the subframe length (section 4).
+4. The gaps most likely to move are the **Bluetooth** ones (iPhone connection, BLE advertising, Handoff reliability):
+   B's BT pair replaces the whole BT stack. The Wi-Fi change is the part we already know can be worse (2.3.3).
+5. **Candidate D** = MtkWirelessWifi 1.1.3 without `amtk_awdl_offchan=0` + the AirportMtk BT pair. **C′** = 1.1.3 with
+   only that boot-arg removed. By code reading (not measured) these are the only prepared options where AWDL can run while
+   the AP stays on ch 52.
+
+## 2. Map of our gaps to upstream
+
+Confidence is about the code reading. Commit `a6e9098` unless noted. "Measured" rows need the owner's test.
+
+| Gap (baseline 1.1.3) | Upstream fix or issue | Code | Status in B | Confidence |
+|---|---|---|---|---|
+| AirDrop, AP on DFS 52 | none (off-channel branch `2a9f051`, unmerged, see §6) | `MtkMwx.cpp:12181,12207`, channel list `AWDLChannels.hpp:9` | **open** | high |
+| AirDrop Mac→iPhone, AP on 44 | v2.3.5 + #44 (AWDL Phase 2, BA startup, HE80) | `MtkAwdlInterface.cpp` (`serviceData`, `onTxCompleted`), `MtkMwxAwdlPeer.hpp` | partly: upstream reports it works on the same Wi-Fi (#43: one MT7921 and one MT7922 reporter), fails for others (#39, #41, #32) | medium |
+| AirDrop iPhone→Mac | BT SRS_7922 identity + ext-adv, #44 BT fix | `AirportMtkBtPatcher.cpp` (remap `:111`, patches `:168,:202`), bluetoothd BAM list (file offset 0xb1ad60 lists 13d3:3568) | partly: #36's author reports both directions on ch 149; #39/#43 still can't discover the Mac | low–medium |
+| Handoff | BLE advertising path as above; not addressed as such | same | might help | low |
+| Universal Clipboard (2.3.3 regression Mac→iPhone) | no direct fix; BLE side and AWDL side changed | same | **might**; measure | low |
+| BT pairing, iPhone | #44: Enhanced Connections off next to legacy scan; SRS identity instead of THIRD_PARTY_DONGLE | `AirportMtkBtPatcher.cpp:186-202`; bluetoothd sites all match once (§4) | partly: plausible for the STATUS 712 loop; our `Unknown chipset 0` fault (RB-W1 §4.3) is **not** mapped to a fix | low–medium |
+| BT stability (10 s crash loop on Wi-Fi switch) | #44, commit `a6e9098` (standalone `f518f7f`, same patcher source) | `AirportMtkBtPatcher.cpp:185-212` | fixed per the author; untested here | medium |
+| Wi-Fi uplink / RPM (2.3.3) | TX BA_DISABLE removed; RX WTBL BA (#30); cacheable rings (#31) | `MtkMwx.cpp:8824,10437` | likely uplink; RPM plausible | medium |
+| Wi-Fi stability (2.3.3) | unsolicited WCL_REASSOC removed (reassoc tore down keys and AWDL) | `WCL.cpp:250` | likely fixed | medium |
+| Wi-Fi Tx rate 432 (2.3.3) | **none found** in `9bc7ad0..34762cc` for the infra rate control | — | open; may recur | medium |
+| Download ceiling (#33) | RX WTBL BA #30 | `MtkMwx.cpp:10437` | reported ~82 → ~430 Mbps by one tester; our WAN caps near 98 | low for us |
+| Continuity Camera, wired, no image | not Wi-Fi (RB-W1 §4.4, GPU) | — | open (GPU) | high |
+| Continuity Camera, wireless | needs AWDL | same as AirDrop rows | depends | low |
+| Sidecar / Universal Control | LLW interface missing: wifip2pd logs "Failed to create low latency interface … unsupported" (#39) | `MtkAwdlInterface.hpp:91,93` are diagnostic stubs | **open** | high |
+| iPhone hotspot | Instant Hotspot IEs since v2.2.0; `#43` reports joining **broken** since v2.3.5 | `ieee80211_output.c:1690-1715` | unclear, possible regression | low |
+| Same-channel Mac↔Mac AirDrop, RZ616 on ch 44/160 | issue #41 | — | **open** upstream | high |
+| Warm reboot wedges the chip | not merged: branch `fix/mt7922-warm-reboot` `3d5c304` | — | open: **full power-off between drivers** | medium |
+
+## 3. DFS, confirmed
+
+`getAwdlChannel` (`MtkMwx.cpp:12181`) sets `allowed` only if `fixedScheduleChannel` and the channel has neither
+`PASSIVE` nor `DFS` (`:12207`). 5 GHz channels 52–144 get both flags (34762cc `:3511`); `fixedScheduleChannel` lists 1–13,
+36–48 and 149–165. `transmitAwdlAnnouncement` refuses when `allowed` is false. 2.3.3 (`9bc7ad0:10270`) is the same.
+Not associated: a standalone channel-6 mode only. 9 vtable slots are ABI-checked (`mtkAwdlTahoeAbiMatches`); the EFI Lead
+reports that all match 25G241.
+
+## 4. What was checked for B
+
+- **#44 read in full by the Lead**; independent fable-5-2 review: section 10. `#42` dropped: base
+  `9bc7ad0`, GitHub reports CONFLICTING; `mwx_split_msdu_offset` (`MtkMwx.cpp:8242`) now requires `size >= offset+14` and
+  length ≤ available, so the over-read isn't reachable. Its SNAP check is the only part missing.
+- **bluetoothd 25G241** (`sha256 ceebf25e…`, x86_64): the 3 patterns of v2.3.5 and the 2 of #44 each occur exactly once,
+  none crosses a page, and each sits in the function its name says (log/pref strings next to the site: "extended scans"
+  0x10040c4c6, "Scan With New Vsc" 0x10040f5d7, "Enhanced Connections" 0x10040ff5e and "V2" 0x1004101d5). The
+  MtkLoadRomPatch pattern occurs once. `BlueTool` has the skip-firmware path string.
+- **Boot-args** (`bt_pcie_srs=1 bt-transport-override=0`, read by Apple's bluetoothd, 0x10014c3bc; `BlueTool` also reads
+  the second). Both write one global (0x100b1b1d0), so the order matters: srs first, override last, ends with transport 0
+  (USB). `bt_pcie_srs=1` builds the BTChip object as SRS_7923 (0x1388) instead of id 1. **The benefit is unproven**:
+  the ext-adv capability (vtable 0x918) returns 1 for all chips. Upstream's MT7922 author reports success with them (#36,
+  #43), one MT7922 reporter no improvement (#43). Kept as a test-only assumption. `-mtkawdl` isn't needed
+  (`AirportItlwmV2.cpp` reads it without effect in the Tahoe build).
+- **Host tests**: 41/41 Python tests + `tests/scan` pass on this Mac (the log-grabber test was not run on purpose).
+- **Risk accepted for a supervised boot:** the patcher hooks `IOUSBHostDevice::deviceRequest` for class-OUT requests of
+  **all** USB devices and `_cs_validate_page`; it rewrites IORegistry VID:PID of `0489:e0e2` to `13d3:3568`.
+
+## 5. Builds and provenance
+
+| Item | Commit | Result |
+|---|---|---|
+| Official v2.3.5 zips | tag `34762cc` | zip sha256 d4123c50… (Wi-Fi) / 919d21c9… (BT) match GitHub's digests |
+| Our rebuild of `34762cc` | `34762cc` | BtFw and BtPatcher **byte-identical** to the release; AirportMtkWlan differs in 23 bytes (UUID, commit string) |
+| **B** | `a6e9098` tree `28640bac` | AirportMtkWlan `58e7ab88…`, BtFw `abece3aa…`, BtPatcher `2c4486b6…`; undefined symbols identical to v2.3.5 |
+
+Toolchain: Xcode 26.5 (17F42), clang 2100.1.1.101, ld-1267, MacKernelSDK `3f750085`. Command: `MODULE_VERSION=2.3.5 AWDL=1
+AIRPORT_OS=tahoe ./build-macos.sh Release AirportMtkWlan` and `./build-macos.sh Release bluetooth`. The kext set and manifest
+are in the Lead's gitignored `temp/kextset/B` (not committed). License: upstream's top-level GPL-3.0 (-or-later in CREDITS);
+**about 8 of 271 source files carry an SPDX line**, so nothing here is copied into our tree. Local test use only.
+
+Kexts in EFI: disable MtkWirelessWifi, MtkWirelessBT, BlueToolFixup (never run both stacks). Order: Lilu → AirportMtkBtPatcher
+→ AirportMtkBtFw → AirportMtkWlan. MinKernel 25.0.0 / MaxKernel 25.99.99. Boot-args: remove `amtk_awdl_offchan=0`, add the two
+bluetoothd args in that order.
+
+## 6. Later, not now
+
+| Item | Commit | License | Note |
+|---|---|---|---|
+| Off-channel AWDL (`yuanshuai2017` fix/awdl-offchan-airdrop, on XiaoweiTSN track-b `24ede6f`) | `2a9f051` | GPL-3.0 (repo) | The only upstream work aimed at leaving the home channel; not a PR, 2707 lines, unreviewed |
+| MT7922 warm-reboot fix | `3d5c304` | GPL-3.0 (repo) | not a PR |
+
+## 7. D and C′: code reading, not measurement
+
+Tag `v1.1.3` of MtkWireless = `424f976` (the release assets were uploaded 14:35:41Z, right after that commit). `amtk_awdl_offchan`
+defaults to on (`MtkMwx.cpp:11006`); with it off, off-channel reservations fail (`:11620`). When on: Null frame with PM=1 to the AP
+(`:11172`, `:11196`), a ≥2 ms guard, a 300 ms cap (`:11626`), wake on idle (`:11223`). DFS and passive channels stay refused
+(`:11252`), so AWDL visits non-DFS channels while the AP is on 52. **Known costs:** MtkWireless#11 (Wi-Fi speed roughly halved
+in 1.1.2; 1.1.3 added a 700 ms idle cap) and WIRELESS#1 (the earlier disassociation worry that put the boot-arg there). The
+BT pair of D has no link or load dependency on either Wi-Fi kext. MtkWireless#10 reports AirDrop both ways on the **same
+hardware** as ours (14c3:0616, 105b:e0cd, 0489:e0e2, B650E board), AP on ch 44, no boot-arg.
+
+## 8. Decision table for today's test
+
+T1 is step 0: live 1.1.3, AP → ch 44/80 MHz, networkQuality baseline, AirDrop both ways, no reboot. B is then compared
+on the same channel. Always power the machine fully off between drivers.
+
+| T1 AirDrop on ch 44 (1.1.3) | B on ch 44 | Keep | Because |
+|---|---|---|---|
+| works both ways | Wi-Fi ≥ 1.1.3, BT better (iPhone connects), AirDrop works | consider B; soak before promoting | BT gain without losing Wi-Fi |
+| works both ways | Wi-Fi worse or any regression | 1.1.3 + AP on 44; then D for the BT pair | B's Wi-Fi loses, its BT may still help |
+| works both ways | B fails (panic, no Wi-Fi, no BT) | 1.1.3 (rollback); D after review | nothing lost; AirDrop is already solved by the channel |
+| Mac→iPhone only, or iPhone never sees the Mac | B adds iPhone→Mac | B's BT pair (D if its Wi-Fi is worse) | the BLE side is the gap |
+| fails | B works | B or D, whichever Wi-Fi is not worse | 1.1.3's AWDL path has another problem |
+| fails | B fails too | 1.1.3; collect the logs; C′/D next | the gap isn't in these kexts' reach; W6 stands |
+
+If the owner must keep ch 52: skip AirDrop in B, and test **C′/D** (off-channel) instead.
+
+## 9. Correction to RB-W1 and ADR-0001 (component 8, W8)
+
+RB-W1 §2.4 and ADR-0001 say a kext can't sit in the HCI path because bluetoothd drives the controller through USB user
+clients. That is too strong: AirportMtkBtPatcher routes `IOUSBHostDevice::deviceRequest` in the kernel (through Lilu) and reads and
+rewrites the **HCI commands** (control transfers) on the way (`AirportMtkBtPatcher.cpp`, `newHostDeviceRequest`). It doesn't see
+events or data (interrupt and bulk pipes). So command-side translation is possible from a kext, at the price of a global
+USB hook. W8 should count this as an option; it still needs the owner's decision.
+
+## 10. Independent review (claude-fable-5-2)
+
+_Pending: filled in when the review arrives._

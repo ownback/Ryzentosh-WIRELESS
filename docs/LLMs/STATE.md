@@ -1,9 +1,15 @@
 # STATE: Ryzentosh-WIRELESS
 
-Updated: 2026-11-27 ~23:50 by the Project Lead for WIRELESS#3 (claude-opus-5-5/high).
+Updated: 2026-12-01 ~08:40 by the Project Lead for WIRELESS#16 (claude-opus-5-5/high).
+
+## In progress (WIRELESS#16, ownback/Ryzentosh#2)
+- RB-W2 written: `docs/LLMs/re/RB-W2-airportmtk-reevaluation.md`. Candidate B = AirportMtkWlan PR #44 head a6e9098 (no #42), built and hashed; kext set in the gitignored `temp/kextset/B`. Verdict sent to the Orchestrator. ADR-0002 (proposed, recommends option 3: keep ADR-0001, interim kexts) waits for the owner.
+- Fable-5-2 review of #44 in flight; its result goes into RB-W2 §10.
+- Nothing measured. Test plan: T1 (AP on ch 44, 1.1.3, no reboot), then B, then D. W2–W11 on hold.
+
 
 ## Phase
-Research → ADR (RB-W1, WIRELESS#3). No kext code yet.
+Research. ADR-0001 accepted, ADR-0002 proposed. No kext code yet; W2–W11 on hold.
 
 ## Done
 - RB-W1 findings: `docs/LLMs/re/RB-W1-wireless-architecture.md` (Apple's AppleBCMWLANCoreMac model from the 25G241 KDK, candidate comparison, root causes of the gaps, license facts).
@@ -16,12 +22,11 @@ Research → ADR (RB-W1, WIRELESS#3). No kext code yet.
 - Continuity Camera wired: not WIRELESS (VideoToolbox reports HEVC HW decode true, H.264 false) → GPU.
 - AirportMtkWlan's GPL-3.0 grant covers GPLv2-inherited code; copy only per-file-traced files. mt76 mt7921/mt792x and btmtk.c are ISC (v6.18). BrcmPatchRAM (BlueToolFixup) is GPL-2.0 per GitHub → study-only until audited.
 
-- Bluetooth: bluetoothd drives the controller from user space (USB user clients), so a kext can't sit in the HCI path; Apple-VSC emulation would need more bluetoothd patches or a proxy device (outside the owner's exception → W8 ends in an owner decision).
+- Bluetooth: bluetoothd drives the controller from user space (USB user clients); a kext can see HCI *commands* only by hooking IOUSBHostDevice::deviceRequest (RB-W2 §9 corrects "can't sit in the HCI path"); Apple-VSC emulation would need more bluetoothd patches or a proxy device (outside the owner's exception → W8 ends in an owner decision).
 - owl (seemoo-lab): the Orchestrator lifted it on 2026-11-27. Its 34 GPL-3.0-or-later project files can be copied per file (marker `.RYZENTOSH-COPY-PER-FILE`); the vendored files keep their own terms.
 
-## In flight
-- Docs alignment with the owner's layout decisions (one repo = one kext; AIR merged; GPU/CPU/PLATFORM/ACPI split): README, CLAUDE.md, BRIEF, the repo description.
-- Issues filed: W2 #5, W3 #6, W4 #7, W5 #8, W6 #9, W7 #10, W8 #11, W9 #12, W10 #13, W11 #14.
+## Issues
+- Filed: W2 #5, W3 #6, W4 #7, W5 #8, W6 #9, W7 #10, W8 #11, W9 #12, W10 #13, W11 #14.
 
 ## Next step
 W2 (#5, ABI headers + guard) starts only when the Orchestrator launches it. Owner tests T1–T3 are optional; the Orchestrator offers them and relays results.
