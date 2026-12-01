@@ -16,7 +16,7 @@ reports are cited as reports, not as facts.
    B's BT pair replaces the whole BT stack. The Wi-Fi change is the part we already know can be worse (2.3.3).
 5. **Candidate D** = MtkWirelessWifi 1.1.3 without `amtk_awdl_offchan=0` + the AirportMtk BT pair. **C′** = 1.1.3 with
    only that boot-arg removed. By code reading (not measured) these are the only prepared options where AWDL can run while
-   the AP stays on ch 52.
+   the AP stays on ch 52. Neither was part of the independent review.
 
 ## 2. Map of our gaps to upstream
 
@@ -34,7 +34,7 @@ Confidence is about the code reading. Commit `a6e9098` unless noted. "Measured" 
 | Wi-Fi uplink / RPM (2.3.3) | TX BA_DISABLE removed; RX WTBL BA (#30); cacheable rings (#31) | `MtkMwx.cpp:8824,10437` | likely uplink; RPM plausible | medium |
 | Wi-Fi stability (2.3.3) | unsolicited WCL_REASSOC removed (reassoc tore down keys and AWDL) | `WCL.cpp:250` | likely fixed | medium |
 | Wi-Fi Tx rate 432 (2.3.3) | **none found** in `9bc7ad0..34762cc` for the infra rate control | — | open; may recur | medium |
-| Download ceiling (#33) | RX WTBL BA #30 | `MtkMwx.cpp:10437` | reported ~82 → ~430 Mbps by one tester; our WAN caps near 98 | low for us |
+| Download ceiling (#33) | #37 (TX A-MPDU on open networks) and #30 (RX WTBL BA) | `MtkMwx.cpp:10437` | one tester, open network: ~82 → ~394 Mbps with #37, → ~430 with #30; our WAN caps near 98 | low for us |
 | Continuity Camera, wired, no image | not Wi-Fi (RB-W1 §4.4, GPU) | — | open (GPU) | high |
 | Continuity Camera, wireless | needs AWDL | same as AirDrop rows | depends | low |
 | Sidecar / Universal Control | LLW interface missing: wifip2pd logs "Failed to create low latency interface … unsupported" (#39) | `MtkAwdlInterface.hpp:91,93` are diagnostic stubs | **open** | high |
@@ -53,8 +53,9 @@ reports that all match 25G241.
 ## 4. What was checked for B
 
 - **#44 read in full by the Lead**; independent fable-5-2 review: section 11. `#42` dropped: base
-  `9bc7ad0`, GitHub reports CONFLICTING; `mwx_split_msdu_offset` (`MtkMwx.cpp:8242`) now requires `size >= offset+14` and
-  length ≤ available, so the over-read isn't reachable. Its SNAP check is the only part missing.
+  `9bc7ad0`, GitHub reported `mergeable: CONFLICTING` (queried 2026-12-01 by the Lead) and our cherry-pick conflicted; `mwx_split_msdu_offset` (`MtkMwx.cpp:8242`) now requires `size >= offset+14` and
+  length ≤ available, so a read past the subframe isn't reachable there. #42's SNAP check and its 8–2304 length
+  check are missing; a mis-detected offset would pass a corrupt frame up (section 11).
 - **bluetoothd 25G241** (x86_64, CDHash `4aa1a45599a13a69490d4021ddeea12088ba749e`): the 3 patterns of v2.3.5 and the 2 of #44 each occur exactly once,
   none crosses a page, and each sits in the function its name says (log/pref strings next to the site: "extended scans"
   0x10040c4c6, "Scan With New Vsc" 0x10040f5d7, "Enhanced Connections" 0x10040ff5e and "V2" 0x1004101d5). The
@@ -69,13 +70,14 @@ reports that all match 25G241.
 - **Boot-args** (`bt_pcie_srs=1 bt-transport-override=0`, read by Apple's bluetoothd, 0x10014c3bc; `BlueTool` reads only the second).
   Both write one global (0x100b1b1d0), so the order matters: srs first, override last, ends with transport 0 (USB). Every
   token needs its `=`: a bare name crashes bluetoothd (`strchr` returns NULL). `bt_pcie_srs=1` builds the BTChip object as id 0x1388
-  (SRS_7923); without it the fallback id is 1. **Effect:** the "extended advertisingsets" capability (vtable slot 0x918 →
+  (SRS_7923 in the id→name function 0x100376f50; 0xfa0 is SRS_7922, and 0x100171a7f maps chip 0x7923/0x7922 the same way); without it the fallback id is 1. **Effect:** the "extended advertisingsets" capability (vtable slot 0x918 →
   0x10033a6ec) is patched today to return 1 for every chip. What is left of the original code returns true for ids 19–25,
   2001–3999, 5000–5999 and 6000, and false for 1 and for 4000 (SRS_7922). The overwritten bytes fit `mov 0x334(%rdi),%ecx`.
-  B has no such patch, so by code the arg is needed under B and D for extended advertising sets. **Inferred, not measured**;
+  B has no such patch, so by code the arg is needed under B and D for extended advertising sets. Two caveats from the review: the object may be replaced
+  later (transport 9, or a second singleton's predicate that wasn't resolved), and tokens match by substring. **Inferred, not measured**;
   one MT7922 reporter saw no improvement (#43), the PR author reports success (#36, #43). `-mtkawdl` isn't needed.
 - **Host tests**: 41/41 Python tests + `tests/scan` pass on this Mac (the log-grabber test was not run on purpose).
-- **Risk accepted for a supervised boot:** the patcher hooks `IOUSBHostDevice::deviceRequest` for class-OUT requests of
+- **Risk to accept for a supervised boot (the owner's call):** the patcher hooks `IOUSBHostDevice::deviceRequest` for class-OUT requests of
   **all** USB devices and `_cs_validate_page`; it rewrites IORegistry VID:PID of `0489:e0e2` to `13d3:3568`.
 
 ## 5. Builds and provenance
@@ -104,9 +106,10 @@ bluetoothd args in that order.
 
 ## 7. D and C′: code reading, not measurement
 
-Tag `v1.1.3` of MtkWireless = `424f976` (the release assets were uploaded 14:35:41Z, right after that commit). `amtk_awdl_offchan`
+Tag `v1.1.3` of MtkWireless = `424f976` (GitHub ref API, 2026-12-01; the release assets carry 14:35:41Z, right after that
+commit; not checked against the live binary). The MtkWireless issues #10 and #11 were read on GitHub that day. `amtk_awdl_offchan`
 defaults to on (`MtkMwx.cpp:11006`); with it off, off-channel reservations fail (`:11620`). When on: Null frame with PM=1 to the AP
-(`:11172`, `:11196`), a ≥2 ms guard, a 300 ms cap (`:11626`), wake on idle (`:11223`). DFS and passive channels stay refused
+(`:11172`, `:11196`), a ≥2 ms guard, a 300 ms cap (`:11626`), wake on idle (`:11225`). DFS and passive channels stay refused
 (`:11252`), so AWDL visits non-DFS channels while the AP is on 52. **Known costs:** MtkWireless#11 (Wi-Fi speed roughly halved
 in 1.1.2; 1.1.3 added a 700 ms idle cap) and WIRELESS#1 (the earlier disassociation worry that put the boot-arg there). The
 BT pair of D has no link or load dependency on either Wi-Fi kext. MtkWireless#10 reports AirDrop both ways on the **same
@@ -117,7 +120,7 @@ hardware** as ours (14c3:0616, 105b:e0cd, 0489:e0e2, B650E board), AP on ch 44, 
 T1 is step 0: live 1.1.3, AP → ch 44/80 MHz, networkQuality baseline, AirDrop both ways, no reboot. B is then compared
 on the same channel. Always power the machine fully off between drivers.
 
-| T1 AirDrop on ch 44 (1.1.3) | B on ch 44 | Keep | Because |
+| T1 AirDrop on ch 44 (1.1.3) | B on ch 44 | Lead's suggestion (the owner decides) | Because |
 |---|---|---|---|
 | works both ways | Wi-Fi ≥ 1.1.3, BT better (iPhone connects), AirDrop works | consider B; soak before promoting | BT gain without losing Wi-Fi |
 | works both ways | Wi-Fi worse or any regression | 1.1.3 + AP on 44; then D for the BT pair | B's Wi-Fi loses, its BT may still help |
@@ -125,8 +128,12 @@ on the same channel. Always power the machine fully off between drivers.
 | Mac→iPhone only, or iPhone never sees the Mac | B adds iPhone→Mac | B's BT pair (D if its Wi-Fi is worse) | the BLE side is the gap |
 | fails | B works | B or D, whichever Wi-Fi is not worse | 1.1.3's AWDL path has another problem |
 | fails | B fails too | 1.1.3; collect the logs; C′/D next | the gap isn't in these kexts' reach; W6 stands |
+| partial | B adds nothing over T1 | 1.1.3; collect the logs; D, then W6 | the BT swap alone doesn't close the gap |
+| any | Wi-Fi equal to 1.1.3, no BT gain | 1.1.3 | no reason to change a measured-good Wi-Fi driver |
 
-If the owner must keep ch 52: skip AirDrop in B, and test **C′/D** (off-channel) instead.
+**D and C′ were outside the independent review**: they need a review of their own before they are staged.
+
+If the owner must keep ch 52: skip AirDrop in B, and test **C′/D** (off-channel, after their own review) instead.
 
 ## 9. Correction to RB-W1 and ADR-0001 (component 8, W8)
 

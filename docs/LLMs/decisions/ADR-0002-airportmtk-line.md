@@ -10,7 +10,7 @@ Since then upstream released v2.3.5 and has open PRs. Should we fork AirportMtkW
 ## Facts
 - Upstream moves fast and is active, but v2.3.5 is an untested-by-us beta with open issues on the features we need
   (#39 and #41 on ch 44, #43 iPhone discovery).
-- License: the top-level grant is GPL-3.0-or-later (per `LICENSE`/CREDITS) and it covers code inherited from GPLv2 projects
+- License: `LICENSE` is the plain GPLv3 text; "or later" appears only in CREDITS and the README. The grant is declared over code inherited from GPLv2 projects
   (SimpleMtkWlan, itlwm). Only about 8 of 271 source files in the relevant folders carry an SPDX line. The owner's GPL-3.0-only
   choice makes the *repo-level* licenses compatible, but per-file origin of the inherited GPLv2 code is not shown.
   An option that forks it still needs the license-auditor's per-file trace (ADR-0001 W11).
@@ -23,7 +23,7 @@ Since then upstream released v2.3.5 and has open PRs. Should we fork AirportMtkW
 |---|---|---|---|
 | 1 | **Keep ADR-0001 (C, own driver)**; use 1.1.3 or B as interim | clean per-file provenance; parity bar; off-channel designed in | longest path |
 | 2 | Fork AirportMtkWlan as RyzentoshWireless | fastest feature growth | license trace (W11) first; same-channel AWDL only; no off-channel; a large third-party tree to own; parity rule gaps remain (boot-args, hooks) |
-| 3 | Hybrid: keep C as the target, use upstream's **BT patch facts** (patterns, chip ids) for W7 and interim upstream kexts in the EFI | most value, little lock-in | still unowned code in the daily EFI until C lands |
+| 3 | Hybrid: keep C as the target, re-derive the **BT patch facts** (patterns, chip ids) from Apple's 25G241 binary for W7, recorded in `PROVENANCE.md` after W11 (upstream's patcher has no SPDX line and says "All rights reserved", so it is studied, not copied), and interim upstream kexts in the EFI | most value, little lock-in | still unowned code in the daily EFI until C lands |
 
 ## What today's test can and can't show
 - Can: whether B boots; Wi-Fi vs 1.1.3 on one channel; whether the BT pair makes the iPhone connect and BLE advertising run;
