@@ -4,11 +4,11 @@ Updated: 2026-12-01 (W2 #5 and W3 #6) by the Project Lead (claude-opus-5-5/high)
 
 ## Now (read this first)
 - **Merged:** #18 W2 (squash ec3dd95), #19 W3 chip layer (squash dc5289c). Nothing has been loaded or booted.
-- **In flight:** #21, branch `feat/w3-bringup` (register map, bring-up sequence, reset coordinator, symbol check tests). Fable approved e041515; it was rebased tree-identically onto main, then two low findings were fixed (delta pass). The Orchestrator merges; send them the squash message.
+- **In flight:** #21, branch `feat/w3-bringup` (register map, bring-up sequence, reset coordinator, symbol check tests). Fable approved e041515; it was rebased tree-identically onto main, then two low findings were fixed; the delta pass found a third path in the stop() bound (release after a cancel), fixed with a test. The Orchestrator merges; send them the squash message.
 - **Next, in this order:** (1) `tools/ci.sh` plus a workflow step in its own small PR: build, host tests under ASan/UBSan, symbol check only with a KDK, else print "skipped" (CI today is only privacy, SPDX and plist checks). (2) Pause at a checkpoint. The next host-testable step would be the TX ring and DMA memory on a simulated device; **tell the Orchestrator before starting anything large** (weekly budget).
 - **Blockers:** none for the above. Hardware steps wait for the Orchestrator and the owner. #5 stays open for kmutil validation; #20 is the first-boot checklist; #17 (research) is still a draft; the iPhone pairing attempt is with the Orchestrator.
 - **How to check:** `make all` (needs SDK and KDK), `make abi-fresh`. Local scripts and sources are in gitignored `temp/` (`mut.py`, `mutb.py` mutations, `mt76-v6.18/` ISC sources) and may be missing in a fresh checkout.
-- **Models:** Lead claude-opus-5-5 (effort high by brief); reviews claude-fable-5-2. Six Fable passes since the last compaction used about 520k tokens, so keep reviews to deltas.
+- **Models:** Lead claude-opus-5-5 (effort high by brief); reviews claude-fable-5-2. Seven Fable passes since the last compaction used about 550k tokens, so keep reviews to deltas.
 
 ## W2 (#5), merged; what stays open
 - ABI table, generated headers, layout check (20 classes, 4,891 slots, 0 mismatches), guard with host tests, skeleton kext. Reviews: 7398506 CHANGES REQUESTED, af2499e APPROVE WITH CONDITIONS, 162ef07 APPROVE.

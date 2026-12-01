@@ -19,7 +19,7 @@ namespace {
 constexpr uint32_t kGone = 0xffffffff;
 constexpr uint32_t kChipId = 0x7922;
 constexpr uint32_t kCommandMs = 3000;
-constexpr uint32_t kReleaseMs = 500; // the release after an error must not hold up a stop
+constexpr uint32_t kReleaseMs = 500; // the release after an error or a cancel must not hold up a stop
 constexpr int kOwnAttempts = 10;
 constexpr size_t kScatterSize = 4096;
 constexpr uint32_t kSemaphoreGet = 1, kSemaphoreRelease = 0;
@@ -169,8 +169,9 @@ Step loadPatch(ChipAccess &chip, const FirmwarePlan &patch, bool *present)
     // Released also after an error or a cancel, since Bluetooth's patch may need it; the first
     // error stays.
     put32(request, kSemaphoreRelease);
-    const bool sent = chip.command(mcu::kPatchSemaphore, request, sizeof(request), step.ok() ? kCommandMs : kReleaseMs,
-                                   &status) == McuOutcome::Answered;
+    const uint32_t timeoutMs = step.ok() && !chip.cancelled() ? kCommandMs : kReleaseMs;
+    const bool sent =
+        chip.command(mcu::kPatchSemaphore, request, sizeof(request), timeoutMs, &status) == McuOutcome::Answered;
     if (step.ok() && (!sent || status != kSemaphoreReleased))
         step = {BringupError::SemaphoreNotReleased, sent ? status : 0};
     return step;

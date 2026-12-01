@@ -23,8 +23,9 @@ enum class McuOutcome : uint8_t {
     Failed, // couldn't be sent
 };
 
-// The kernel side. Every call returns in bounded time: command within its timeout plus one
-// second, the others within one second. The coordinator relies on that: it can't end a
+// The kernel side. Every call returns in bounded time: read, write and cancelled don't
+// block, sleepMs within 100 ms after its time, command within its timeout plus one second,
+// the others within one second. The coordinator relies on that: it can't end a
 // bring-up thread that hangs.
 class ChipAccess {
 public:

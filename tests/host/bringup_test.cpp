@@ -57,7 +57,7 @@ struct SimChip final : ChipAccess {
     bool neverReady = false, dmaFails = false, patchPresent = false, semaphoreBusy = false, semaphoreKept = false;
     long failAt = -1; // this transport operation fails, counted from 0
     McuOutcome failHow = McuOutcome::Timeout;
-    bool releaseHangs = false;
+    bool releaseHangs = false, cancelInFinish = false;
     uint32_t rejectId = 0x100;
     // How long things take after the request, in slept milliseconds.
     uint64_t ownMs = 0, initMs = 0, hostMs = 0, readyMs = 0;
@@ -171,9 +171,9 @@ struct SimChip final : ChipAccess {
     }
     McuOutcome command(McuCommand c, const void *payload, size_t size, uint32_t timeoutMs, uint32_t *status) override
     {
-        // Every command gets 3 s, except a release that follows an error.
+        // Every command gets 3 s, except a release that follows an error or a cancel.
         const bool release = c.id == 0x10 && word(payload, 0) == 0;
-        CHECK(timeoutMs == (release && !patched ? 500 : 3000));
+        CHECK(timeoutMs == (release && (!patched || cancelled()) ? 500 : 3000));
         if (transportFails()) {
             commandMs += gone || failHow == McuOutcome::Timeout ? timeoutMs : 0;
             return gone ? McuOutcome::Timeout : failHow;
@@ -218,6 +218,8 @@ struct SimChip final : ChipAccess {
         case 0x07:
             CHECK(semaphore && size == 4 && gotten == pendingSize);
             patched = true;
+            if (cancelInFinish)
+                cancelAfter = operations - 1;
             trace.push_back("patched");
             break;
         case 0x02:
@@ -395,6 +397,15 @@ static void testTimes(const Images &images)
     hung.releaseHangs = true;
     CHECK(bringUp(hung, BringupMode::First, images.patch, images.ram).error == BringupError::ScatterFailed);
     CHECK(hung.commandMs == 500);
+    // The cancel lands while a finish is answered: the release after it is short as well.
+    SimChip straddled;
+    straddled.cancelInFinish = straddled.releaseHangs = true;
+    CHECK(bringUp(straddled, BringupMode::First, images.patch, images.ram).error == BringupError::SemaphoreNotReleased);
+    CHECK(straddled.commandMs == 500 && straddled.halted == 1);
+    SimChip answered;
+    answered.cancelInFinish = true;
+    CHECK(bringUp(answered, BringupMode::First, images.patch, images.ram).error == BringupError::Cancelled);
+    CHECK(answered.semaphoreReleases == 1 && answered.halted == 1);
 }
 
 static void testFaults(const Images &images)
@@ -442,6 +453,7 @@ static void testFaults(const Images &images)
         }
     }
     CHECK(bringupEnd(BringupError::Cancelled) == BringupEnd::GivenUp);
+    CHECK(bringupEnd(static_cast<BringupError>(200)) == BringupEnd::GivenUp);
     SimChip good;
     bringUp(good, BringupMode::First, images.patch, images.ram);
     CHECK(good.transport == 1 + 1 + 22 + 1 + 1 + 1 + 1 + 1 + 1 + 1); // 90000 bytes are 22 pieces
