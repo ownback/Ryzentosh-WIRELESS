@@ -17,6 +17,8 @@ KCXX   := -std=gnu++17 -fapple-kext -fno-rtti -fno-exceptions
 ABI     := abi/$(OS).json
 HEADERS := src/io80211/abi/Family.hpp src/io80211/guard/Allowlist.hpp
 CPP     := $(shell find src -name '*.cpp')
+# Chip and frame code without kernel dependencies: the host tests build it too.
+LOGIC   := $(shell find src/chip src/wlan -name '*.cpp')
 HPP     := $(shell find src -name '*.hpp')
 OBJ     := $(CPP:src/%.cpp=$(BUILD)/kext/%.o) $(BUILD)/kext/kmod_info.o
 KEXT    := $(BUILD)/RyzentoshWireless.kext
@@ -28,14 +30,20 @@ generate:
 	$(PYTHON) tools/abi/gen_headers.py $(ABI) abi/returns.json -o src/io80211/abi/Family.hpp
 	$(PYTHON) tools/abi/gen_allowlist.py $(ABI) -o src/io80211/guard/Allowlist.hpp
 
-test: $(BUILD)/abi_guard_test
+test: $(BUILD)/abi_guard_test $(BUILD)/chip_test
 	$(BUILD)/abi_guard_test
+	$(BUILD)/chip_test
 	$(PYTHON) -m unittest discover -s tests/abi -p 'test_*.py'
 
 $(BUILD)/abi_guard_test: src/io80211/guard/AbiGuard.cpp tests/host/abi_guard_test.cpp $(HPP)
 	@mkdir -p $(dir $@)
 	$(CXX) -std=gnu++17 $(WARN) -Wconversion -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
 	  src/io80211/guard/AbiGuard.cpp tests/host/abi_guard_test.cpp -o $@
+
+$(BUILD)/chip_test: $(LOGIC) tests/host/chip_test.cpp $(HPP)
+	@mkdir -p $(dir $@)
+	$(CXX) -std=gnu++17 $(WARN) -Wconversion -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+	  $(LOGIC) tests/host/chip_test.cpp -o $@
 
 # The committed headers match the KDK vtables, slot by slot (needs the SDK only).
 layout:

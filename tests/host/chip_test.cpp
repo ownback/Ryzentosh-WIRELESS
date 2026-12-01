@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "../../src/chip/dma/RxRing.hpp"
 #include "../../src/chip/firmware/FirmwareImage.hpp"
+#include "../../src/chip/mcu/McuMessage.hpp"
 #include "../../src/wlan/mac/RxDescriptor.hpp"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <random>
-#include <string>
+#include <set>
 #include <vector>
 
 using namespace rzw;
@@ -252,6 +254,185 @@ static void testRx()
     }
 }
 
+static uint32_t word(const Bytes &b, size_t at)
+{
+    return b[at] | static_cast<uint32_t>(b[at + 1]) << 8 | static_cast<uint32_t>(b[at + 2]) << 16 |
+           static_cast<uint32_t>(b[at + 3]) << 24;
+}
+
+static Bytes encode(chip::McuCommand command, uint8_t sequence, const Bytes &payload)
+{
+    Bytes out(4096, 0xcc);
+    out.resize(chip::encodeCommand(command, sequence, payload.data(), payload.size(), out.data(), out.size()));
+    return out;
+}
+
+static Bytes event(uint8_t id, uint8_t sequence, uint8_t option, uint8_t extId, const Bytes &payload)
+{
+    Bytes b(36);
+    b[28] = id;
+    b[29] = sequence;
+    b[30] = option;
+    b[32] = extId;
+    b.insert(b.end(), payload.begin(), payload.end());
+    return b;
+}
+
+static void testMcu()
+{
+    using namespace chip;
+    const Bytes payload = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    Bytes m = encode(mcu::kTargetAddressLength, 5, payload);
+    CHECK(m.size() == 76 && word(m, 0) == (76u | 1u << 24 | 1u << 30) && word(m, 4) == 0x80010000);
+    CHECK(word(m, 32) == (0x8000u << 16 | 44) && word(m, 36) == (5u << 24 | 3u << 16 | 0xa001) && word(m, 40) == 0);
+    for (size_t at = 8; at < 64; at += 4)
+        CHECK(at == 32 || at == 36 || word(m, at) == 0);
+    CHECK(!std::memcmp(&m[64], payload.data(), payload.size()));
+    m = encode({McuKind::Ext, 0x2c}, 1, payload);
+    CHECK(word(m, 36) == (1u << 24 | 1u << 16 | 0xa0ed) && word(m, 40) == (1u << 24 | 0x2cu << 8));
+    m = encode({McuKind::ExtQuery, 0x01}, 1, payload);
+    CHECK(word(m, 36) == (1u << 24 | 0xa0ed));
+    m = encode({McuKind::Ce, 0x0a}, 2, {});
+    CHECK(m.size() == 64 && word(m, 36) == (2u << 24 | 1u << 16 | 0xa00a) && word(m, 40) == 0);
+    m = encode(mcu::kRegisterRead, 2, payload);
+    CHECK(word(m, 36) == (2u << 24 | 0xa0c0));
+    m = encode(mcu::kBssInfo, 15, payload);
+    CHECK(m.size() == 60 && word(m, 32) == (2u << 16 | 28) && word(m, 36) == (15u << 24 | 0xa000));
+    CHECK(word(m, 40) == 0x07000000 && word(m, 44) == 0 && m[48] == 1);
+    CHECK(encode(mcu::kFirmwareScatter, 1, payload) == payload);
+    CHECK(encode(mcu::kFirmwareScatter, 1, {}).empty() && encode(mcu::kBssInfo, 0, payload).empty());
+    CHECK(encode(mcu::kBssInfo, 16, payload).empty() && encode(mcu::kBssInfo, 1, Bytes(2049)).empty());
+    CHECK(encode(mcu::kBssInfo, 1, Bytes(2048)).size() == 2096);
+    uint8_t small[59];
+    CHECK(!encodeCommand(mcu::kBssInfo, 1, payload.data(), payload.size(), small, sizeof(small)));
+    CHECK(!encodeCommand(mcu::kBssInfo, 1, nullptr, 4, small, sizeof(small)));
+    CHECK(downloadCommand(0x900000).id == 5 && downloadCommand(0x91b000).id == 1);
+    CHECK(nextSequence(0) == 1 && nextSequence(14) == 15 && nextSequence(15) == 1);
+
+    uint32_t status = 9;
+    CHECK(parseEvent(nullptr, 100).kind == McuEventKind::Malformed);
+    const Bytes sem = event(0x04, 3, 0, 2, {});
+    for (size_t n = 0; n <= sem.size(); ++n)
+        CHECK((exact(sem, n, parseEvent).kind == McuEventKind::Malformed) == (n < 36));
+    CHECK(matchResponse(parseEvent(sem.data(), sem.size()), mcu::kPatchSemaphore, 3, &status) == McuMatch::Answered);
+    CHECK(status == 2);
+    CHECK(matchResponse(parseEvent(sem.data(), sem.size()), mcu::kPatchSemaphore, 4, &status) == McuMatch::Mismatch);
+    const Bytes uni = event(0x01, 7, 3, 0, {2, 0, 0, 0, 0x78, 0x56, 0x34, 0x12});
+    const McuEvent parsed = parseEvent(uni.data(), uni.size());
+    CHECK(matchResponse(parsed, mcu::kBssInfo, 7, &status) == McuMatch::Answered && status == 0x12345678);
+    CHECK(matchResponse(parsed, mcu::kStationRecord, 7, &status) == McuMatch::Mismatch && status == 0);
+    CHECK(matchResponse(parsed, {McuKind::Ce, 2}, 7, &status) == McuMatch::Answered && parsed.payloadSize == 8);
+    CHECK(matchResponse(parseEvent(uni.data(), 43), mcu::kBssInfo, 7, &status) == McuMatch::Short);
+    const auto kind = [](const Bytes &b) { return parseEvent(b.data(), b.size()).kind; };
+    CHECK(kind(event(0x01, 0, 0, 0, {})) == McuEventKind::Unsolicited);
+    CHECK(kind(event(0x06, 0, 0, 0, {})) == McuEventKind::Response);
+    CHECK(kind(event(0x06, 1, 4, 0, {})) == McuEventKind::Unsolicited);
+    for (uint8_t id : std::initializer_list<uint8_t>{0x07, 0x0d, 0x0f, 0x13, 0x23, 0x27, 0x96, 0xf0})
+        CHECK(kind(event(id, 5, 0, 0, {})) == McuEventKind::Unsolicited);
+    const Bytes beacon = event(0x13, 5, 0, 0, Bytes(8));
+    CHECK(matchResponse(parseEvent(beacon.data(), beacon.size()), mcu::kBssInfo, 5, &status) == McuMatch::Mismatch);
+}
+
+struct Pool final : chip::RxBufferSource {
+    std::set<void *> live;
+    bool fail = false;
+    uint64_t base = 0xf00000000; // needs the 4 high address bits
+
+    bool allocate(chip::RxBuffer *buffer) override
+    {
+        if (fail)
+            return false;
+        void *cookie = std::malloc(1);
+        live.insert(cookie);
+        *buffer = {cookie, base + 0x1000 * live.size()};
+        return true;
+    }
+    void release(const chip::RxBuffer &buffer) override
+    {
+        CHECK(live.erase(buffer.cookie) == 1); // no double release
+        std::free(buffer.cookie);
+    }
+};
+
+static void testRing()
+{
+    using namespace chip;
+    constexpr uint32_t kCount = 8, kSize = 2048, kDone = 1u << 31, kLast = 1u << 30;
+    Pool pool;
+    DmaDescriptor descriptors[kCount];
+    RxBuffer buffers[kCount];
+    RxRing ring;
+    RxSegment segment;
+    CHECK(ring.take(&segment) == RxResult::Broken && !ring.fill());
+    CHECK(!ring.setUp(descriptors, buffers, 1, kSize, &pool) && !ring.setUp(descriptors, buffers, 8, 0x4000, &pool));
+    CHECK(ring.setUp(descriptors, buffers, kCount, kSize, &pool));
+    CHECK(!ring.setUp(descriptors, buffers, kCount, kSize, &pool)); // only once
+    CHECK(ring.take(&segment) == RxResult::Empty);
+    pool.fail = true;
+    CHECK(!ring.fill() && ring.posted() == 0 && ring.counters().refillFailed == 1);
+    pool.fail = false;
+    CHECK(ring.fill() && ring.posted() == kCount - 1 && ring.cpuIndex() == kCount - 1 && ring.fill());
+    CHECK(descriptors[0].control == kSize << 16 && descriptors[0].buffer1 == 0xf);
+    CHECK(descriptors[0].buffer0 == static_cast<uint32_t>(buffers[0].address));
+    CHECK(descriptors[kCount - 1].control == kDone); // the gap
+    CHECK(ring.take(&segment) == RxResult::Empty);
+
+    // A model of the hardware: completes the next slot the CPU index allows it.
+    uint32_t device = 0;
+    const auto complete = [&](uint32_t length, uint32_t flags) {
+        CHECK(device != ring.cpuIndex());
+        CHECK(!(descriptors[device].control & kDone));
+        descriptors[device].control = kDone | length << 16 | flags;
+        device = (device + 1) % kCount;
+    };
+    uint64_t frames = 0, failed = 1, dropped = 0, bad = 0;
+    std::mt19937 random(3);
+    for (int round = 0; round < 20000; ++round) {
+        pool.fail = random() % 3 == 0 || (round > 5000 && round < 9000); // also one long outage
+        const uint32_t pending = random() % kCount;
+        for (uint32_t i = 0; i < pending; ++i) {
+            const uint32_t pick = random() % 8;
+            complete(pick == 0 ? 0 : pick == 1 ? kSize + 1 : 1 + random() % kSize,
+                     (random() & 1 ? kLast : 0) | (pick == 2 ? 1u << 14 : pick == 3 ? 1u << 12 : 0));
+        }
+        for (uint32_t i = 0; i < pending; ++i) {
+            const uint32_t slot = (ring.cpuIndex() + 1) % kCount;
+            const uint32_t control = descriptors[slot].control;
+            const RxBuffer before = buffers[slot];
+            const RxResult result = ring.take(&segment);
+            CHECK(segment.last == !!(control & kLast));
+            if (control & (1u << 14 | 1u << 12)) {
+                CHECK(result == RxResult::Dropped);
+                ++dropped;
+            } else if ((control >> 16 & 0x3fff) == 0 || (control >> 16 & 0x3fff) > kSize) {
+                CHECK(result == RxResult::BadLength);
+                ++bad;
+            } else if (pool.fail) {
+                CHECK(result == RxResult::RefillFailed);
+                ++failed;
+            } else {
+                CHECK(result == RxResult::Frame && segment.length == (control >> 16 & 0x3fff));
+                CHECK(segment.buffer.cookie == before.cookie);
+                pool.release(segment.buffer);
+                ++frames;
+            }
+            CHECK((result == RxResult::Frame) == (segment.buffer.cookie != nullptr));
+            CHECK(ring.posted() == kCount - 1); // full whatever happened: the ring can't drain
+        }
+        CHECK(ring.take(&segment) == RxResult::Empty);
+        CHECK(pool.live.size() == kCount - 1);
+    }
+    CHECK(frames && dropped && bad && ring.counters().segments == frames && ring.counters().refillFailed == failed);
+    CHECK(ring.counters().dropped == dropped && ring.counters().badLength == bad);
+    pool.fail = false;
+    pool.base = 1ull << 36; // not reachable by the hardware: refused, released, not posted
+    complete(100, kLast);
+    CHECK(ring.take(&segment) == RxResult::RefillFailed && pool.live.size() == kCount - 1);
+    ring.tearDown();
+    CHECK(pool.live.empty() && ring.posted() == 0 && ring.take(&segment) == RxResult::Broken);
+    ring.tearDown();
+}
+
 // Optional: real firmware files named on the command line (never in the repository).
 static void testFile(const char *path, bool isPatch)
 {
@@ -277,6 +458,8 @@ int main(int argc, char **argv)
     testPatch();
     testRam();
     testRx();
+    testMcu();
+    testRing();
     if (argc == 3) {
         testFile(argv[1], true);
         testFile(argv[2], false);
