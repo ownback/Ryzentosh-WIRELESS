@@ -160,15 +160,20 @@ rewrites the **HCI commands** (control transfers) on the way (`AirportMtkBtPatch
 events or data (interrupt and bulk pipes). So command-side translation is possible from a kext, at the price of a global
 USB hook. W8 should count this as an option; it still needs the owner's decision.
 
-## 10. Open 1.1.3 defect: download collapse (seen once, 2026-12-01)
+## 10. Open 1.1.3 defect: download collapse (seen once, a second event possible, 2026-12-01)
 
 Reported by the Orchestrator (control plane, local logs), boot 07:51, ch 52/80 MHz, Tx 867: at about 08:19 downloads fell to
 11–55 KB/s with normal pings (0–2 % loss); en1 showed 7,040 input errors of about 162k packets (4 %). Cycling Wi-Fi power
 restored 12.7 MB/s at once.
 **The Ierrs rate doesn't distinguish the stall:** in the good state afterwards (08:22:25–08:27:25, 6.3–6.7 MB/s) en1 showed 1,050 new
-input errors in 26,866 packets (3.9 %), so about 4 % is there either way. The 4 % is a recorded value, not evidence of a cause. One occurrence; **cause not shown to be the driver**, nothing captured.
+input errors in 26,866 packets (3.9 %), so about 4 % is there either way. The 4 % is a recorded value, not evidence of a cause. One confirmed occurrence; **cause not shown to be the driver**, nothing captured.
 Counters read from ioreg afterwards (08:3x, same boot): `RxFillFail` 297, `RxWrongBSS` about 9,170, `RxIRQRescues` 35, no
 MCU timeouts, DMA stalls, resets, deaf-RX or SER events.
+
+**Possible second event, 13:16, same boot** (reported by the Orchestrator, local logs, not re-checked here): two consecutive 1 MB tests 45 s apart got
+0 B/s; the watch cycled Wi-Fi and the next test was 6.1 MB/s. The watch can't tell a Wi-Fi stall from an unreachable test server or a DNS failure, so
+it counts as possible only. Between 08:22 and 13:16 every logged reading was ≥ 0.8 MB/s (the 0.8 came during other speed runs); there was no logging
+10:13–12:30. Recovery after the Wi-Fi cycle doesn't prove the cause either.
 
 Hypotheses (from the source at the v1.1.3 tag, `424f976`, none tested):
 - H1: a stale receive-side state per peer or TID (BA reorder window, A-MSDU identity, keys). It fits "TCP is starved, pings are
