@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import json
+import os
+import struct
+import subprocess
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "tools/abi"))
+
+import check_layout  # noqa: E402
+import extract  # noqa: E402
+import gen_allowlist  # noqa: E402
+import gen_headers  # noqa: E402
+from macho_abi import MachOError, meta_owner, metaclass_ctor_args, thin_slice  # noqa: E402
+
+PROLOGUE = b"\x55\x48\x89\xe5\x53\x50\x48\x89\xfb"
+CALL = b"\xe8\0\0\0\0"
+
+
+def table():
+    with open(os.path.join(ROOT, "abi/25G241.json")) as handle:
+        return json.load(handle)
+
+
+class Constructor(unittest.TestCase):
+    def code(self, name_disp, super_op=b"\x48\x8b\x15", size=0x128):
+        return PROLOGUE + b"\x48\x8d\x35" + struct.pack("<i", name_disp) + super_op + struct.pack("<i", 16) + \
+            b"\xb9" + struct.pack("<I", size) + CALL
+
+    def test_fields(self):
+        args = dict(metaclass_ctor_args(self.code(0x100)))
+        self.assertEqual(args["size"], 0x128)
+        self.assertEqual(args["super-load"], 9 + 7 + 7 + 16)
+
+    def test_opcode_bytes_inside_a_displacement(self):
+        # 0xe8 (call) and 0xb9 (mov) as displacement bytes: the 25G241 IOSkywalkPacketQueue case.
+        for disp in (0x26ee8, 0xb9b9):
+            self.assertEqual(dict(metaclass_ctor_args(self.code(disp)))["size"], 0x128)
+
+    def test_super_address_form(self):
+        self.assertIn("super-addr", dict(metaclass_ctor_args(self.code(0, b"\x48\x8d\x15"))))
+
+    def test_unknown_or_truncated_code_is_an_error(self):
+        for code in (PROLOGUE + b"\x0f\x0b" + CALL, PROLOGUE, b"\x48\x8b\x15\0"):
+            with self.assertRaises(MachOError):
+                list(metaclass_ctor_args(code))
+
+
+class MachO(unittest.TestCase):
+    def test_rejects_garbage(self):
+        for data in (b"", b"\0" * 64, struct.pack("<II", 0xFEEDFACF, 7) + b"\0" * 32,
+                     struct.pack(">II", 0xCAFEBABE, 1) + struct.pack(">IIIII", 0x01000007, 3, 4096, 99, 0) + b"\0" * 8):
+            with self.assertRaises(MachOError):
+                thin_slice(data)
+
+    def test_meta_owner(self):
+        self.assertEqual(meta_owner(["__ZN9IOService10gMetaClassE"]), "IOService")
+        self.assertIsNone(meta_owner(["__ZN9IOService5startEPS_"]))
+
+
+class Extract(unittest.TestCase):
+    def test_rename_keeps_signature(self):
+        self.assertEqual(extract.rename("__ZNK4Four3getEPi", "Eleven"), "__ZNK6Eleven3getEPi")
+
+    def test_pure_name_needs_agreement(self):
+        supers = {"A": "P", "B": "P"}
+        vt = {"P": [extract.PURE], "A": ["__ZN1A1fEv"], "B": ["__ZN1B1fEv"]}
+        self.assertEqual(extract.pure_name("P", 0, vt, supers), "__ZN1P1fEv")
+        vt["B"] = ["__ZN1B1gEv"]
+        with self.assertRaises(MachOError):
+            extract.pure_name("P", 0, vt, supers)
+
+    def test_hint_must_look_like_a_subclass(self):
+        parent = ["__ZN1P1aEv", "__ZN1P1bEv", "__ZN1P1cEv"]
+        extract.check_hint(["__ZN1P1aEv", "__ZN1C1bEv", "__ZN1P1cEv"], parent, "C")
+        for bad in (parent[:2], ["__ZN1P1bEv", "__ZN1P1aEv", "__ZN1P1cEv"], ["__ZN1C1xEv"] + parent[1:]):
+            with self.assertRaises(MachOError):
+                extract.check_hint(bad, parent, "C")
+
+
+class Table(unittest.TestCase):
+    def test_every_slot_is_named(self):
+        t = table()
+        for cls, info in t["classes"].items():
+            self.assertEqual(info["unnamed"], [], cls)
+            self.assertNotIn(None, extract.expand(t, cls), cls)
+
+    def test_family_uuid_of_the_pinned_build(self):
+        self.assertEqual(table()["uuids"]["IO80211Family"], "4184F404-9547-3499-A311-C1920829EA25")
+
+    def test_returns_name_real_symbols_and_carry_evidence(self):
+        known = {s for c in table()["classes"].values() for s in c["own"].values()}
+        with open(os.path.join(ROOT, "abi/returns.json")) as handle:
+            returns = json.load(handle)
+        for sym, entry in returns.items():
+            if not sym.startswith("_Z", 1):
+                continue
+            self.assertIn(sym, known)
+            self.assertTrue(entry["type"] and entry["evidence"], sym)
+
+    def test_allowlist_is_current(self):
+        with open(os.path.join(ROOT, "src/io80211/guard/Allowlist.hpp")) as handle:
+            self.assertEqual(handle.read(), gen_allowlist.generate(table()))
+
+
+class Layout(unittest.TestCase):
+    def test_swapped_and_changed_slots_are_found(self):
+        names = ["__ZN1A1aEi", "__ZN1A1aEPi", "__ZN1A1bEv"]
+        t = {"classes": {"A": {"super": "OSObject", "slots": 3, "pure": [2],
+                               "own": {str(i): n for i, n in enumerate(names)}}}}
+        pure = "___cxa_pure_virtual"
+        self.assertEqual(check_layout.compare(t, {"A": names[:2] + [pure]}), [])
+        self.assertEqual(len(check_layout.compare(t, {"A": [names[1], names[0], pure]})), 2)  # overloads swapped
+        self.assertEqual(len(check_layout.compare(t, {"A": names})), 1)  # not pure any more
+        self.assertEqual(len(check_layout.compare(t, {"A": names[:2] + [None]})), 1)
+        self.assertEqual(len(check_layout.compare(t, {"A": names[:2]})), 1)
+
+    def test_private_sdk_slot_only_where_listed(self):
+        want, got = "__ZN1N5startEv", "__ZN1N11_RESERVEDN2Ev"
+        self.assertTrue(check_layout.same("A", 5, want, got, set(), {("N", 5, "start")}))
+        self.assertFalse(check_layout.same("A", 6, want, got, set(), {("N", 5, "start")}))
+        self.assertFalse(check_layout.same("A", 5, want, got, set(), set()))
+
+    def test_destructor_kind_matters(self):
+        probe = "__ZN10RZWProbe_AD%dEv"
+        self.assertTrue(check_layout.same("A", 0, "__ZN1AD1Ev", probe % 1, set(), set()))
+        self.assertFalse(check_layout.same("A", 0, "__ZN1AD1Ev", probe % 0, set(), set()))
+
+    def compiles(self, body):
+        source = '#include "src/io80211/abi/Family.hpp"\n' + body
+        cmd = ["clang++", *gen_headers.KFLAGS, "-isystem", gen_headers.sdk_headers(), "-I.", "-fsyntax-only",
+               "-x", "c++", "-"]
+        return subprocess.run(cmd, input=source, text=True, capture_output=True, cwd=ROOT).returncode == 0
+
+    def test_unverified_methods_cannot_be_called_or_overridden(self):
+        self.assertTrue(self.compiles("bool f(IO80211Controller *c) { return c->isCommandProhibited(1); }"))
+        self.assertFalse(self.compiles("void f(IO80211Controller *c) { c->debugStateInit(); }"))
+        self.assertFalse(self.compiles("struct T : IO80211Controller { int debugStateInit() override; };"))
+
+
+if __name__ == "__main__":
+    unittest.main()

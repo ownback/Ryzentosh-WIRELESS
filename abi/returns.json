@@ -2,7 +2,8 @@
  "_comment": "Verified return types. Evidence is 25G241 x86_64: the call site in IO80211Family or Apple's implementation in AppleBCMWLANCoreMac.",
  "_enums": {},
  "_sdk_types": [
-  "IOReportChannelList"
+  "IOReportChannelList",
+  "IOReturn"
  ],
  "_includes": [
   "IOKit/IOReportTypes.h"

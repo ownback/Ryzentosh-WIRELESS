@@ -1,6 +1,11 @@
 # STATE: Ryzentosh-WIRELESS
 
-Updated: 2026-11-27 ~23:50 by the Project Lead for WIRELESS#3 (claude-opus-5-5/high).
+Updated: 2026-12-01 (W2, issue #5) by the Project Lead (claude-opus-5-5/high). The research state is on PR #17.
+
+## In progress: W2 (#5)
+- Branch `feat/w2-io80211-abi`: ABI table, generated headers, layout check (20 classes, 4,891 slots, 0 mismatches), guard with host tests, skeleton kext that builds. Nothing loaded.
+- Open: (1) full link (`kmutil create`) not run; the guard hook refuses a command naming `/System` paths, and `kmutil print-diagnostics` only says "Dependencies: OK" (ownership/signature errors are the unsigned build tree). (2) Four undefined symbols, `_RESERVEDIONetworkController2..5`, aren't exported by 25G241; whether the kext linker patches those vtable slots is unproven. (3) `kmod_info.reference_list` as the source of the Family UUID is from knowledge of xnu, unverified on 25G241; without it the guard declines.
+- Next: Fable review, then W3.
 
 ## Phase
 Research → ADR (RB-W1, WIRELESS#3). No kext code yet.

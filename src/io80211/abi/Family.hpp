@@ -48,7 +48,6 @@ struct IO80211Peer;
 struct IO80211PeerManager;
 struct IOEthernetAddress;
 struct IOMemoryDescriptor;
-struct IOReturn;
 struct IOService;
 struct IOSkywalkMemorySegment;
 struct IOSkywalkMemorySegmentDescriptor;
