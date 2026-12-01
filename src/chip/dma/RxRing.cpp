@@ -15,15 +15,20 @@ constexpr uint32_t kLastSegment = 1u << 30;
 constexpr uint32_t kLengthShift = 16;
 constexpr uint32_t kLengthMask = 0x3fff;
 constexpr uint32_t kDropMask = 1u << 12 | 1u << 14; // "to host A", "drop"; mt76's other drop rules are for WED
-constexpr uint64_t kAddressEnd = 1ull << 32; // mt7921 sets a 32-bit DMA mask
+
+static_assert(dmaReachable(0, 1) && dmaReachable(0xffffffff, 1), "the last byte below 4 GB");
+static_assert(!dmaReachable(0xffffffff, 2) && !dmaReachable(kDmaEnd, 1) && !dmaReachable(~0ull, 2), "4 GB and up");
 
 } // namespace
 
-bool RxRing::setUp(DmaDescriptor *descriptors, RxBuffer *buffers, uint32_t count, uint32_t bufferSize,
-                   RxBufferSource *source)
+bool RxRing::setUp(DmaDescriptor *descriptors, uint64_t descriptorAddress, RxBuffer *buffers, uint32_t count,
+                   uint32_t bufferSize, RxBufferSource *source)
 {
     if (count_ || !descriptors || !buffers || !source || count < 2 || !bufferSize || bufferSize > kLengthMask)
         return false;
+    if (!dmaReachable(descriptorAddress, static_cast<uint64_t>(count) * sizeof(DmaDescriptor)))
+        return false;
+    base_ = static_cast<uint32_t>(descriptorAddress);
     descriptors_ = descriptors;
     buffers_ = buffers;
     source_ = source;
@@ -40,7 +45,7 @@ bool RxRing::setUp(DmaDescriptor *descriptors, RxBuffer *buffers, uint32_t count
 
 bool RxRing::usable(const RxBuffer &buffer) const
 {
-    return buffer.cookie && buffer.address <= kAddressEnd - bufferSize_;
+    return buffer.cookie && dmaReachable(buffer.address, bufferSize_);
 }
 
 void RxRing::post(const RxBuffer &buffer)
@@ -129,7 +134,7 @@ void RxRing::tearDown()
         buffers_[i] = {nullptr, 0};
         descriptors_[i] = {0, kDone, 0, 0};
     }
-    count_ = head_ = tail_ = posted_ = 0;
+    base_ = count_ = head_ = tail_ = posted_ = 0;
 }
 
 } // namespace chip

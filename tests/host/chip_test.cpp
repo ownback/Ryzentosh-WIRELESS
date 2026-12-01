@@ -380,19 +380,29 @@ static void testRing()
 {
     using namespace chip;
     constexpr uint32_t kCount = 8, kSize = 2048, kDone = 1u << 31, kLast = 1u << 30;
+    constexpr uint64_t kBase = (1ull << 32) - sizeof(DmaDescriptor) * kCount; // ends at 4 GB
     Pool pool;
     DmaDescriptor descriptors[kCount];
     RxBuffer buffers[kCount];
     RxRing ring;
     RxSegment segment;
     CHECK(ring.take(&segment) == RxResult::Broken && !ring.fill());
-    CHECK(!ring.setUp(descriptors, buffers, 1, kSize, &pool) && !ring.setUp(descriptors, buffers, 8, 0x4000, &pool));
-    CHECK(ring.setUp(descriptors, buffers, kCount, kSize, &pool));
-    CHECK(!ring.setUp(descriptors, buffers, kCount, kSize, &pool)); // only once
+    CHECK(!ring.setUp(descriptors, kBase, buffers, 1, kSize, &pool) && !ring.setUp(descriptors, kBase, buffers, 8, 0x4000, &pool));
+    for (uint64_t base : {kBase + 1, uint64_t(1) << 32, ~uint64_t(0), ~uint64_t(0) - 1000}) // descriptors the chip can't reach
+        CHECK(!ring.setUp(descriptors, base, buffers, kCount, kSize, &pool) && ring.take(&segment) == RxResult::Broken);
+    CHECK(ring.setUp(descriptors, kBase, buffers, kCount, kSize, &pool) && ring.baseAddress() == kBase);
+    CHECK(!ring.setUp(descriptors, kBase, buffers, kCount, kSize, &pool)); // only once
     CHECK(ring.take(&segment) == RxResult::Empty);
     pool.fail = true;
     CHECK(!ring.fill() && ring.posted() == 0 && ring.counters().refillFailed == 1);
     pool.fail = false;
+    const uint64_t goodBase = pool.base;
+    for (uint64_t base : {uint64_t(1) << 32, uint64_t(1) << 36, (uint64_t(1) << 32) - kSize - 0x1000 + 1}) {
+        pool.base = base; // the first fill refuses them too
+        CHECK(!ring.fill() && ring.posted() == 0 && pool.live.empty());
+    }
+    pool.base = goodBase;
+    CHECK(ring.counters().refillFailed == 4);
     CHECK(ring.fill() && ring.posted() == kCount - 1 && ring.cpuIndex() == kCount - 1 && ring.fill());
     CHECK(descriptors[0].control == kSize << 16 && descriptors[0].buffer1 == 0);
     CHECK(descriptors[0].buffer0 == static_cast<uint32_t>(buffers[0].address));
@@ -407,7 +417,7 @@ static void testRing()
         descriptors[device].control = kDone | length << 16 | flags;
         device = (device + 1) % kCount;
     };
-    uint64_t frames = 0, failed = 1, dropped = 0, bad = 0;
+    uint64_t frames = 0, failed = 4, dropped = 0, bad = 0;
     std::mt19937 random(3);
     for (int round = 0; round < 20000; ++round) {
         pool.fail = random() % 3 == 0 || (round > 5000 && round < 9000); // also one long outage
@@ -471,7 +481,7 @@ static void testRing()
 
     pool.base = 0x1000;
     pool.limit = 3; // set up again; allocation fails half way
-    CHECK(ring.setUp(descriptors, buffers, kCount, kSize, &pool) && !ring.fill() && ring.posted() == 3);
+    CHECK(ring.setUp(descriptors, kBase, buffers, kCount, kSize, &pool) && !ring.fill() && ring.posted() == 3);
     device = 0;
     complete(100, kLast);
     CHECK(ring.take(&segment) == RxResult::RefillFailed && ring.posted() == 3);

@@ -29,6 +29,15 @@ struct DmaDescriptor {
 };
 static_assert(sizeof(DmaDescriptor) == 16, "hardware layout");
 
+// The chip gets 32-bit DMA addresses (mt7921/pci.c sets a 32-bit mask). Memory that reaches
+// 4 GB is refused here, whatever the caller's allocator promised.
+constexpr uint64_t kDmaEnd = 1ull << 32;
+
+constexpr bool dmaReachable(uint64_t address, uint64_t size)
+{
+    return size && size <= kDmaEnd && address <= kDmaEnd - size;
+}
+
 struct RxBuffer {
     void *cookie; // the caller's handle; never null for a valid buffer
     uint64_t address; // the whole buffer lies below 4 GB
@@ -69,8 +78,9 @@ struct RxRingCounters {
 class RxRing {
 public:
     // Starts at index 0: the caller resets the ring's hardware indices as well.
-    // descriptors and buffers have count entries. bufferSize is what the hardware may write.
-    bool setUp(DmaDescriptor *descriptors, RxBuffer *buffers, uint32_t count, uint32_t bufferSize,
+    // descriptors and buffers have count entries; descriptorAddress is the DMA address of
+    // descriptors. bufferSize is what the hardware may write. False: nothing was changed.
+    bool setUp(DmaDescriptor *descriptors, uint64_t descriptorAddress, RxBuffer *buffers, uint32_t count, uint32_t bufferSize,
                RxBufferSource *source);
 
     // Posts buffers until the ring is full. True if it is full. Call before enabling the
@@ -86,6 +96,8 @@ public:
     // The value for the ring's CPU index register, after fill or take. Write it after a
     // store barrier.
     uint32_t cpuIndex() const { return head_; }
+    // The value for the ring's base register.
+    uint32_t baseAddress() const { return base_; }
     uint32_t posted() const { return posted_; }
     const RxRingCounters &counters() const { return counters_; }
 
@@ -96,6 +108,7 @@ private:
     DmaDescriptor *descriptors_ = nullptr;
     RxBuffer *buffers_ = nullptr;
     RxBufferSource *source_ = nullptr;
+    uint32_t base_ = 0;
     uint32_t count_ = 0;
     uint32_t bufferSize_ = 0;
     uint32_t head_ = 0; // next slot to post

@@ -11,6 +11,14 @@ Baseline: MtkWireless 1.1.3 on the owner's machine (control plane `logs-local/ew
 | iPhone Bluetooth pair/connect from either side | pair/unpair/re-pair ×3, HCI trace | device | planned (W9); owner test T2 open |
 | BLE advertising never fails | log counters per hour | device | planned (W8) |
 | Firmware images, MCU messages, RX ring with failing allocation, RX descriptor refusals | `make test` (chip_test) | host | passing (W3 draft); device part open |
+| DMA addresses below 4 GB (descriptors and whole buffers) | `make test`: refused at the boundary | host | passing (W3 draft) |
+| DMA: the chip takes 32-bit addresses and our memory is mapped to them (IOMMU/DART or bounce) | address of every ring and buffer logged once, traffic without corruption | device | **needs hardware** |
+| DMA: descriptor layout, done/last/length/drop bits are as in mt76 | counters and a frame dump of the first beacons | device | **needs hardware** |
+| DMA: coherent descriptors, our store order and the barrier before the CPU index are enough | 24 h of traffic, no stale or torn descriptor | device | **needs hardware** |
+| DMA: one slot stays free, and index registers start at 0 after a ring reset | ring full and wrap under load | device | **needs hardware** |
+| DMA: a segment is never longer than the posted length | badLength counter stays 0 | device | **needs hardware** |
+| DMA: after the busy bits clear, nothing is written any more; until then buffers stay mapped | reset under load 100 times, guard pattern in freed buffers | device | **needs hardware** |
+| DMA: a Wi-Fi reset with DMA running (mt76's order) writes nowhere else | same test, reset during a transfer | device | **needs hardware** |
 | Direct channel-switch time (R2) | measured move time on our chip | device | **needs hardware** (W3), before W6 is designed |
 | Firmware headers, MCU TLVs, BA reorder, regulatory, AWDL window maths, bluetoothd signatures | unit tests | host | planned (W2-W7) |
 | IO80211/IOSkywalk ABI: guard, vtable layout, symbol resolution | `make test layout symbols abi-fresh` | host | passing (W2); OpenCore link on a KC copy passes, kmutil link unproven, not booted |
