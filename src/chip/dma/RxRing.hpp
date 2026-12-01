@@ -8,6 +8,9 @@
 // A slot never goes back to the hardware empty (RB-W2 R7): the replacement buffer is
 // allocated first, and if that fails the frame is given up and its own buffer is posted
 // again. The ring therefore can't drain, however long allocation keeps failing.
+// A frame can have several segments. If take gives up one (RefillFailed, Dropped,
+// BadLength), the caller releases the segments it holds and discards the rest up to and
+// including the one with `last`.
 // The caller serialises all calls.
 #ifndef RZW_RX_RING_HPP
 #define RZW_RX_RING_HPP
@@ -28,7 +31,7 @@ static_assert(sizeof(DmaDescriptor) == 16, "hardware layout");
 
 struct RxBuffer {
     void *cookie; // the caller's handle; never null for a valid buffer
-    uint64_t address;
+    uint64_t address; // the whole buffer lies below 4 GB
 };
 
 class RxBufferSource {
@@ -65,6 +68,7 @@ struct RxRingCounters {
 
 class RxRing {
 public:
+    // Starts at index 0: the caller resets the ring's hardware indices as well.
     // descriptors and buffers have count entries. bufferSize is what the hardware may write.
     bool setUp(DmaDescriptor *descriptors, RxBuffer *buffers, uint32_t count, uint32_t bufferSize,
                RxBufferSource *source);
@@ -86,6 +90,7 @@ public:
     const RxRingCounters &counters() const { return counters_; }
 
 private:
+    bool usable(const RxBuffer &buffer) const;
     void post(const RxBuffer &buffer);
 
     DmaDescriptor *descriptors_ = nullptr;

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Ported from Linux v6.18 drivers/net/wireless/mediatek/mt76/mt76_connac_mcu.{h,c}
 // (mt76_connac2_mcu_fill_message, mt76_connac_mcu_init_download), mt76_connac2_mac.h and
-// mt7921/mcu.c (mt7921_mcu_parse_response, mt7921_mcu_rx_event):
+// mt7921/mcu.{h,c} (mt7921_mcu_parse_response, mt7921_mcu_rx_event):
 // SPDX-License-Identifier: ISC
-// Copyright (C) 2020 MediaTek Inc.
+// Copyright (C) 2020, 2022 MediaTek Inc.
 #include "McuMessage.hpp"
 
 namespace rzw {
@@ -27,6 +27,7 @@ constexpr uint8_t kUniOption = 0x07; // ack, unified, set
 constexpr size_t kEventHeaderSize = 36;
 constexpr size_t kEventId = 28, kEventSequence = 29, kEventOption = 30, kEventExtId = 32;
 constexpr uint8_t kOptionUnsolicited = 1u << 2;
+constexpr uint8_t kExtRateReport = 0x87;
 
 void put16(uint8_t *at, uint32_t v)
 {
@@ -79,7 +80,7 @@ bool isUnsolicitedId(uint8_t id)
 
 McuCommand downloadCommand(uint32_t address)
 {
-    return address == 0x900000 ? mcu::kPatchStart : mcu::kTargetAddressLength;
+    return address == 0x900000 || address == 0x200000 ? mcu::kPatchStart : mcu::kTargetAddressLength;
 }
 
 size_t mcuHeaderSize(McuKind kind)
@@ -106,7 +107,8 @@ size_t encodeCommand(McuCommand command, uint8_t sequence, const void *payload, 
     const size_t header = mcuHeaderSize(command.kind);
     if (!out || (payloadSize && !payload) || sequence == 0 || sequence > 15)
         return 0;
-    if (payloadSize > kMcuMaxMessage || (command.kind == McuKind::Scatter && payloadSize == 0))
+    const bool scatter = command.kind == McuKind::Scatter;
+    if (payloadSize > (scatter ? kMcuMaxScatter : kMcuMaxPayload) || (scatter && payloadSize == 0))
         return 0;
     const size_t total = header + payloadSize;
     if (total > capacity)
@@ -118,7 +120,7 @@ size_t encodeCommand(McuCommand command, uint8_t sequence, const void *payload, 
     const auto *source = static_cast<const uint8_t *>(payload);
     for (size_t i = 0; i < payloadSize; ++i)
         bytes[header + i] = source[i];
-    if (command.kind == McuKind::Scatter)
+    if (scatter)
         return total;
 
     put32(bytes, static_cast<uint32_t>(total) | kTxd0Command | kTxd0McuQueue);
@@ -160,7 +162,7 @@ McuEvent parseEvent(const void *data, size_t size)
         event.kind = McuEventKind::Unsolicited;
     else if (event.id == 0x06)
         event.kind = McuEventKind::Response;
-    else if (isUnsolicitedId(event.id) || event.sequence == 0)
+    else if (event.extId == kExtRateReport || isUnsolicitedId(event.id) || event.sequence == 0)
         event.kind = McuEventKind::Unsolicited;
     else
         event.kind = McuEventKind::Response;

@@ -14,8 +14,8 @@ constexpr uint32_t kDone = 1u << 31;
 constexpr uint32_t kLastSegment = 1u << 30;
 constexpr uint32_t kLengthShift = 16;
 constexpr uint32_t kLengthMask = 0x3fff;
-constexpr uint32_t kDropMask = 1u << 12 | 1u << 14; // "to host A", "drop"
-constexpr uint32_t kAddressBits = 36;
+constexpr uint32_t kDropMask = 1u << 12 | 1u << 14; // "to host A", "drop"; mt76's other drop rules are for WED
+constexpr uint64_t kAddressEnd = 1ull << 32; // mt7921 sets a 32-bit DMA mask
 
 } // namespace
 
@@ -38,12 +38,17 @@ bool RxRing::setUp(DmaDescriptor *descriptors, RxBuffer *buffers, uint32_t count
     return true;
 }
 
+bool RxRing::usable(const RxBuffer &buffer) const
+{
+    return buffer.cookie && buffer.address <= kAddressEnd - bufferSize_;
+}
+
 void RxRing::post(const RxBuffer &buffer)
 {
     DmaDescriptor &d = descriptors_[head_];
     buffers_[head_] = buffer;
     d.buffer0 = static_cast<uint32_t>(buffer.address);
-    d.buffer1 = static_cast<uint32_t>(buffer.address >> 32) & 0xf;
+    d.buffer1 = 0;
     d.info = 0;
     __atomic_store_n(&d.control, bufferSize_ << kLengthShift, __ATOMIC_RELEASE);
     head_ = head_ + 1 == count_ ? 0 : head_ + 1;
@@ -60,7 +65,7 @@ bool RxRing::fill()
             ++counters_.refillFailed;
             return false;
         }
-        if (!fresh.cookie || fresh.address >> kAddressBits) {
+        if (!usable(fresh)) {
             if (fresh.cookie)
                 source_->release(fresh);
             ++counters_.refillFailed;
@@ -98,7 +103,7 @@ RxResult RxRing::take(RxSegment *segment)
     } else {
         RxBuffer fresh = {nullptr, 0};
         const bool allocated = source_->allocate(&fresh);
-        if (allocated && fresh.cookie && !(fresh.address >> kAddressBits)) {
+        if (allocated && usable(fresh)) {
             next = fresh;
             segment->buffer = received;
             ++counters_.segments;

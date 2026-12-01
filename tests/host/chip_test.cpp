@@ -159,6 +159,8 @@ static void testRam()
     CHECK(ramError(b) == FirmwareError::OutOfRange);
     le(b, 112 + 20, 0xffffffff);
     CHECK(ramError(b) == FirmwareError::OutOfRange);
+    for (size_t size = 0; size < good.size(); ++size) // the trailer moves: rarely valid, never out of bounds
+        exact(good, size, [&](const void *p, size_t n) { return chip::parseRam(p, n, &plan); });
     b = good;
     b[b.size() - 36 + 2] = 200;
     CHECK(ramError(b) == FirmwareError::BadCount);
@@ -203,7 +205,14 @@ static void testRx()
     for (uint32_t mismatch : {1u << 23, 1u << 24})
         CHECK(rx(rxFrame(1u << 16 | mismatch, 0, 0, {}, 24), &info) == RxRefusal::None && !info.decrypted);
 
-    const uint32_t rcpi = 160 | 140 << 8 | 219u << 16; // -30, -40, 0, -110 dBm
+    Bytes sub = rxFrame(5, 0, 1u << 16, {}, 24);
+    CHECK(rx(sub, &info) == RxRefusal::None && info.amsduPosition == 0 && info.bodyPadding == 0);
+    for (uint8_t position = 1; position < 4; ++position) {
+        sub[16] = position;
+        CHECK(rx(sub, &info) == RxRefusal::None && info.amsduPosition == position && info.bodyPadding == 2);
+    }
+
+    const uint32_t rcpi = 160 | 140 << 8 | 220u << 16; // -30, -40, 0, -110 dBm
     std::vector<uint32_t> groups(10, 0);
     groups.push_back(0xab);
     groups.push_back(rcpi);
@@ -212,6 +221,13 @@ static void testRx()
     CHECK(info.headerOffset == 18 * 4 + 2 && info.rateWord == 0xab && info.rssi == -30 && info.hasRxVector);
     CHECK(rx(rxFrame(all, 1u << 14, 0, groups, 18), &info, 2) == RxRefusal::None && info.rssi == -40);
     CHECK(rx(rxFrame(all, 1u << 14, 0, groups, 18), &info, 0) == RxRefusal::None && info.rssi == -128);
+    for (uint32_t value = 0; value < 256; ++value) { // all of them, as mt76's unsigned arithmetic gives them
+        groups[11] = value | value << 8 | value << 16 | value << 24;
+        const auto level = static_cast<int8_t>((static_cast<uint64_t>(value) - 220) / 2);
+        CHECK(rx(rxFrame(all, 1u << 14, 0, groups, 18), &info) == RxRefusal::None);
+        CHECK(info.rssi == (level < 0 ? level : -128));
+    }
+    groups[11] = rcpi;
     std::vector<uint32_t> five = {0x77, 0xffffffff, 0, 0, 0, 0, 0, 0, rcpi, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     CHECK(rx(rxFrame(1u << 13 | 1u << 15, 0, 0, five, 16), &info) == RxRefusal::None);
     CHECK(info.headerOffset == 26 * 4 && info.rssi == -30 && info.rateWord == 0x77);
@@ -303,10 +319,12 @@ static void testMcu()
     CHECK(encode(mcu::kFirmwareScatter, 1, {}).empty() && encode(mcu::kBssInfo, 0, payload).empty());
     CHECK(encode(mcu::kBssInfo, 16, payload).empty() && encode(mcu::kBssInfo, 1, Bytes(2049)).empty());
     CHECK(encode(mcu::kBssInfo, 1, Bytes(2048)).size() == 2096);
+    CHECK(encode(mcu::kFirmwareScatter, 1, Bytes(4096)).size() == 4096);
+    CHECK(!encodeCommand(mcu::kFirmwareScatter, 1, Bytes(4097).data(), 4097, Bytes(5000).data(), 5000));
     uint8_t small[59];
     CHECK(!encodeCommand(mcu::kBssInfo, 1, payload.data(), payload.size(), small, sizeof(small)));
     CHECK(!encodeCommand(mcu::kBssInfo, 1, nullptr, 4, small, sizeof(small)));
-    CHECK(downloadCommand(0x900000).id == 5 && downloadCommand(0x91b000).id == 1);
+    CHECK(downloadCommand(0x900000).id == 5 && downloadCommand(0x200000).id == 5 && downloadCommand(0x91b000).id == 1);
     CHECK(nextSequence(0) == 1 && nextSequence(14) == 15 && nextSequence(15) == 1);
 
     uint32_t status = 9;
@@ -329,6 +347,9 @@ static void testMcu()
     CHECK(kind(event(0x06, 1, 4, 0, {})) == McuEventKind::Unsolicited);
     for (uint8_t id : std::initializer_list<uint8_t>{0x07, 0x0d, 0x0f, 0x13, 0x23, 0x27, 0x96, 0xf0})
         CHECK(kind(event(id, 5, 0, 0, {})) == McuEventKind::Unsolicited);
+    CHECK(kind(event(0xed, 5, 0, 0x87, {})) == McuEventKind::Unsolicited); // rate report
+    CHECK(kind(event(0xed, 5, 0, 0x88, {})) == McuEventKind::Response);
+    CHECK(kind(event(0x06, 5, 0, 0x87, {})) == McuEventKind::Response); // 0x06 comes first
     const Bytes beacon = event(0x13, 5, 0, 0, Bytes(8));
     CHECK(matchResponse(parseEvent(beacon.data(), beacon.size()), mcu::kBssInfo, 5, &status) == McuMatch::Mismatch);
 }
@@ -336,11 +357,12 @@ static void testMcu()
 struct Pool final : chip::RxBufferSource {
     std::set<void *> live;
     bool fail = false;
-    uint64_t base = 0xf00000000; // needs the 4 high address bits
+    size_t limit = 100;
+    uint64_t base = 0xffff0000;
 
     bool allocate(chip::RxBuffer *buffer) override
     {
-        if (fail)
+        if (fail || live.size() >= limit)
             return false;
         void *cookie = std::malloc(1);
         live.insert(cookie);
@@ -372,7 +394,7 @@ static void testRing()
     CHECK(!ring.fill() && ring.posted() == 0 && ring.counters().refillFailed == 1);
     pool.fail = false;
     CHECK(ring.fill() && ring.posted() == kCount - 1 && ring.cpuIndex() == kCount - 1 && ring.fill());
-    CHECK(descriptors[0].control == kSize << 16 && descriptors[0].buffer1 == 0xf);
+    CHECK(descriptors[0].control == kSize << 16 && descriptors[0].buffer1 == 0);
     CHECK(descriptors[0].buffer0 == static_cast<uint32_t>(buffers[0].address));
     CHECK(descriptors[kCount - 1].control == kDone); // the gap
     CHECK(ring.take(&segment) == RxResult::Empty);
@@ -425,12 +447,52 @@ static void testRing()
     CHECK(frames && dropped && bad && ring.counters().segments == frames && ring.counters().refillFailed == failed);
     CHECK(ring.counters().dropped == dropped && ring.counters().badLength == bad);
     pool.fail = false;
-    pool.base = 1ull << 36; // not reachable by the hardware: refused, released, not posted
+    pool.base = (1ull << 32) - 0x1000 * kCount - kSize + 1; // ends above 4 GB: refused, released, not posted
     complete(100, kLast);
     CHECK(ring.take(&segment) == RxResult::RefillFailed && pool.live.size() == kCount - 1);
+    pool.base -= 1; // ends at 4 GB
+    complete(100, kLast);
+    CHECK(ring.take(&segment) == RxResult::Frame);
+    pool.release(segment.buffer);
+
+    complete(100, 0); // three segments, the middle one is lost
+    complete(100, 0);
+    complete(100, kLast);
+    CHECK(ring.take(&segment) == RxResult::Frame && !segment.last);
+    pool.release(segment.buffer);
+    pool.fail = true;
+    CHECK(ring.take(&segment) == RxResult::RefillFailed && !segment.last);
+    pool.fail = false;
+    CHECK(ring.take(&segment) == RxResult::Frame && segment.last);
+    pool.release(segment.buffer);
     ring.tearDown();
     CHECK(pool.live.empty() && ring.posted() == 0 && ring.take(&segment) == RxResult::Broken);
     ring.tearDown();
+
+    pool.base = 0x1000;
+    pool.limit = 3; // set up again; allocation fails half way
+    CHECK(ring.setUp(descriptors, buffers, kCount, kSize, &pool) && !ring.fill() && ring.posted() == 3);
+    device = 0;
+    complete(100, kLast);
+    CHECK(ring.take(&segment) == RxResult::RefillFailed && ring.posted() == 3);
+    pool.limit = 100;
+    for (int i = 0; i < 10; ++i) { // wraps while only partly filled
+        complete(100, kLast);
+        CHECK(ring.take(&segment) == RxResult::Frame && ring.posted() == 3);
+        pool.release(segment.buffer);
+        CHECK(ring.take(&segment) == RxResult::Empty);
+    }
+    CHECK(ring.fill() && ring.posted() == kCount - 1);
+    for (uint32_t i = 0; i < kCount; ++i)
+        descriptors[i].control = kDone | 100u << 16 | kLast;
+    uint32_t taken = 0;
+    while (taken < 100 && ring.take(&segment) == RxResult::Frame) { // every slot says done: ends anyway
+        pool.release(segment.buffer);
+        ++taken;
+    }
+    CHECK(taken == kCount - 1);
+    ring.tearDown();
+    CHECK(pool.live.empty());
 }
 
 // Optional: real firmware files named on the command line (never in the repository).

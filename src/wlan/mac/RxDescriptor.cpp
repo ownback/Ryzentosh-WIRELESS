@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Ported from Linux v6.18 drivers/net/wireless/mediatek/mt76/mt76_connac2_mac.h and
-// mt7921/mac.c (mt7921_mac_fill_rx):
+// mt7921/mac.c (mt7921_mac_fill_rx) and mt7921/mt7921.h (to_rssi):
 // SPDX-License-Identifier: ISC
 // Copyright (C) 2020, 2022 MediaTek Inc.
 #include "RxDescriptor.hpp"
@@ -57,7 +57,8 @@ int8_t strongest(uint32_t rcpi, uint8_t chainMask)
     for (unsigned chain = 0; chain < 4; ++chain) {
         if (!(chainMask & (1u << chain)))
             continue;
-        const int level = (static_cast<int>((rcpi >> (8 * chain)) & 0xff) - 220) / 2;
+        // Rounds down, as mt76 does: RCPI 219 is -1 dBm.
+        const int level = static_cast<int>(((rcpi >> (8 * chain)) & 0xff) / 2) - 110;
         if (level < 0 && level > best)
             best = level;
     }
@@ -79,6 +80,7 @@ RxRefusal parseRxDescriptor(const void *frame, size_t size, uint8_t chainMask, R
     info->channel = static_cast<uint8_t>(word3 >> kChannelShift);
     info->toUs = ((word3 >> kAddressTypeShift) & 3) == kAddressToUs;
     info->amsduPosition = static_cast<uint8_t>(word(data, 4) & 3);
+    info->bodyPadding = info->amsduPosition ? 2 : 0;
 
     if (word1 & kBandIndex)
         return RxRefusal::WrongBand;

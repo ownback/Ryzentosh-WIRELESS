@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Message layout ported from Linux v6.18 drivers/net/wireless/mediatek/mt76/
-// mt76_connac_mcu.{h,c}, mt76_connac2_mac.h and mt7921/mcu.c:
+// mt76_connac_mcu.{h,c}, mt76_connac2_mac.h and mt7921/mcu.{h,c}:
 // SPDX-License-Identifier: ISC
-// Copyright (C) 2020 MediaTek Inc.
+// Copyright (C) 2020, 2022 MediaTek Inc.
 //
 // Commands to the MT7921/MT7922 firmware and its events. Pure logic: host tests build this file.
 #ifndef RZW_MCU_MESSAGE_HPP
@@ -51,7 +51,8 @@ McuCommand downloadCommand(uint32_t address);
 
 constexpr size_t kMcuHeaderSize = 64;
 constexpr size_t kMcuUniHeaderSize = 48;
-constexpr size_t kMcuMaxMessage = 2048;
+constexpr size_t kMcuMaxPayload = 2048;
+constexpr size_t kMcuMaxScatter = 4096;
 
 size_t mcuHeaderSize(McuKind kind);
 
@@ -60,6 +61,7 @@ uint8_t nextSequence(uint8_t last);
 
 // Writes header and payload to out. Returns the message size, or 0 if it doesn't fit, the
 // sequence number is not 1 to 15, or the payload is missing.
+// payload and out must not overlap.
 size_t encodeCommand(McuCommand command, uint8_t sequence, const void *payload, size_t payloadSize, void *out,
                      size_t capacity);
 

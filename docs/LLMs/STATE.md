@@ -1,6 +1,6 @@
 # STATE: Ryzentosh-WIRELESS
 
-Updated: 2026-12-01 (W2, issue #5) by the Project Lead (claude-opus-5-5/high). The research state is on PR #17.
+Updated: 2026-12-01 (W2 #5 and W3 #6) by the Project Lead (claude-opus-5-5/high). The research state is on PR #17.
 
 ## In progress: W2 (#5)
 - Branch `feat/w2-io80211-abi`: ABI table, generated headers, layout check (20 classes, 4,891 slots, 0 mismatches), guard with host tests, skeleton kext that builds. Nothing loaded.

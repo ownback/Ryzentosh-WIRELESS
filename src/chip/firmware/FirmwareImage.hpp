@@ -20,7 +20,7 @@ enum class FirmwareError : uint32_t {
     BadCount,
     BadSection,
     OutOfRange,
-    BadEncryption,
+    BadEncryption, // unknown patch encryption; mt76 only logs it
 };
 
 // One download: size bytes at data go to address with this mode word.
