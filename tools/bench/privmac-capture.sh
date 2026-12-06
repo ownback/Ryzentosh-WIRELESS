@@ -28,7 +28,7 @@ case $label in */* | .* | '') echo "LABEL must be a plain name" >&2; exit 2 ;; e
 peer=${2:-}
 ts_peer=${3:-}
 count=${RZ_PINGS:-50}
-case $count in '' | *[!0-9]*) echo "RZ_PINGS must be a number" >&2; exit 2 ;; esac
+case $count in '' | 0* | *[!0-9]*) echo "RZ_PINGS must be a number from 1" >&2; exit 2 ;; esac
 window=${RZ_LOG_WINDOW:-15m}
 dmesg_file=
 if [ -n "${RZ_DMESG_FILE:-}" ]; then
