@@ -13,3 +13,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Release stages: researc
 - 2026-12-01: W3 host parts (draft): firmware image parser, MCU command encoder and event matcher, RX ring, RX descriptor parser with refusal counters (WIRELESS#6).
 - 2026-12-01: W3 bring-up sequence, register map and reset coordinator against a simulated chip (draft, WIRELESS#6); negative tests for the symbol check (WIRELESS#20).
 - 2026-12-01: tools/ci.sh: CI builds the kext and runs the host tests and the layout check; KDK checks are skipped without a KDK.
+- 2026-12-06: Requirement R-PMAC (a private Wi-Fi address is the radio's own address) in ADR-0001's test plan, PLAN-W3-W6 and TESTPLAN, from ownback/Ryzentosh#4; `tools/bench/privmac-capture.sh` for the bench check.

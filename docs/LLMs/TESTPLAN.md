@@ -6,6 +6,8 @@ Baseline: MtkWireless 1.1.3 on the owner's machine (control plane `logs-local/ew
 | Parity target | Test | Host or device | Status |
 |---|---|---|---|
 | Wi-Fi throughput/latency ≥ baseline | networkQuality ×3, 30-min ping, 1-h idle | device | planned (W4) |
+| A private Wi-Fi address is the radio's own address (R-PMAC) | simulated MCU: each address change sends BSS_INFO off, DEV_INFO off (old address), DEV_INFO on (new address), BSS_INFO on, before the next join (mt76's remove-then-add order); a change during bring-up is applied, not dropped | host | planned (W4) |
+| Wi-Fi with "Private Wi-Fi address" on works like the hardware address (R-PMAC, ownback/Ryzentosh#4) | `tools/bench/privmac-capture.sh` and LAN iperf3, private against hardware address; a wired peer with the Mac's neighbour entry flushed pings and SSHes to the Mac; then forget and rejoin and repeat (ADR-0001 test plan) | device | planned (W4); 1.1.3 fails it [V] |
 | AirDrop both ways, also with the AP on a DFS channel | 10 photos + 1 GB each way, ch 52 and ch 36–48 | device | planned (W6); owner test T1 open |
 | Handoff / Universal Clipboard ≥ 19/20 | 10 tries each way, link type logged | device | planned (W6, W8); owner test T3 open |
 | iPhone Bluetooth pair/connect from either side | pair/unpair/re-pair ×3, HCI trace | device | planned (W9); owner test T2 open |
