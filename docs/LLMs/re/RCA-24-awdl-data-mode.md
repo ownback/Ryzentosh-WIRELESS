@@ -97,12 +97,12 @@ are used here.
 | Option | What | Parity | Cost |
 |---|---|---|---|
 | A. Our driver (W6) | awdl0 queues wired the way AppleBCMWLANCoreMac wires its Skywalk queue subclasses, so the Family's peer manager counts every frame. The counters, the peer cache and `HasActAirDrop` then work as on a Mac | **Apple's model** (AppleBCMWLANCoreMac never touches slot +0xe28) | Part of W6; needs RE of the RX and TX hand-off first (§4) |
-| B. Data-stats report | The driver keeps its own awdl0 path and calls `updateInterfaceDataStats` with the real counts once per AWDL slot (ax210's fix) | Uses a Family API with its intended meaning, but Apple's x86 driver doesn't take this route. Leaves the peer cache empty. A bridge, not the target | Small; any driver that keeps a private awdl0 path |
+| B. Data-stats report | The driver keeps its own awdl0 path and calls `updateInterfaceDataStats` with the real counts once per AWDL slot (ax210's fix) | **Rejected for the interim** (Orchestrator, 2026-12-07): Apple's driver never touches +0xe28, so feeding counts to force Data mode is a workaround; a 1.1.3 patch would be a GPL-2.0-only fork we'd have to ship; ~1 MB/s is far from a Mac | — |
 | C. AirportMtkWlan v2.4.x | Upstream claims two-way AirDrop on RZ616 | Depends on what it does: verdict pending (#18 step 3) | Rebase or candidate; see that verdict |
 
-For the 0.1 line, a candidate needs a driver change: either a small patch to a base we may build (B on 1.1.3 or on
-AirportMtkWlan), or v2.4.x if it already does A or B. RyzentoshWireless.kext takes A. That is now requirement R-AWDL-DATA
-(ADR-0001 amendment 2026-12-07).
+Decision (Orchestrator, 2026-12-07): no interim driver patch. 1.1.3 stays, and v2.4.x is no better (RB-W2 §17). The fix is
+A in RyzentoshWireless.kext (R-AWDL-DATA). Release-note line until then: "AirDrop works but is slow (~0.3 MB/s) until
+RyzentoshWireless's native AWDL data path (W6)".
 
 ## 4. Still open
 
