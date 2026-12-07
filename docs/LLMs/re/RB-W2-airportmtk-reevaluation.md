@@ -453,3 +453,39 @@ Read-only: source `424f976`, system log 18:30–18:38, the live ROC trace (32 en
 **Does a small patch reach a real Mac's level? No** [i, from 2 and 3]. Needed together: traffic accounting towards IO80211 so macOS picks a data schedule; a fast channel move instead of a 139 ms ROC grant (a third-party branch switches channel directly and calls it about 9 ms per move, `MtkMwxOffchannel.hpp`, not measured by us); 80 MHz windows; ACK-checked power save; DFS home. Each touches the radio scheduler. A one-line idea (`amtk_awdl_dense` while the AP is elsewhere) would raise AirDrop by taking far more airtime from Wi-Fi, i.e. the opposite of the goal. **No interim patch is proposed**, also not for `RxFillFail` (nothing to fix). On DFS/Auto the choice until our driver exists is: C′ (AirDrop about 0.5 MB/s, pings up to 400 ms while AWDL is active) or 1.1.3 with the arg (no AirDrop, clean Wi-Fi).
 
 **Requirements for our driver:** (R1) report AWDL RX/TX to IO80211 per availability window; (R2) channel move ≤ 10 ms, measured, with a firmware path that isn't ROC; (R3) leave only after the AP's ACK of PM=1 and return at window end; skip windows without a peer (ch 6 with none heard); (R4) all widths the window allows; (R5) home on any channel incl. DFS, never transmit AWDL on it unless allowed; (R6) keep the master clock through a missed window; (R7) separate counters for refill failure and refused frames, with reason; (R8) AWDL filter without other networks' data.
+
+## 17. v2.4.0–v2.4.3 verdict (2026-12-07, root ownback/Ryzentosh#18)
+
+Judged against v2.4.3 (`da2d60b`, released 2026-12-06), by code reading only: nothing built, downloaded or booted. Worker
+claude-opus-5-5/high, spot-checked by the Lead (claude-opus-5-5/xhigh). [V] read in code, [I] inferred, [U] unknown.
+
+**v2.4.0 relabels the v2.3.x driver [V].** From v2.3.9 to v2.4.3 the driver source changes in four files (80 lines added,
+31 removed):
+- an MT7921-only AWDL VHT80 default (RZ616 is unchanged);
+- a Sequoia-only role guard;
+- a cold-boot retry on the patch semaphore that the Wi-Fi and BT cores share (it also handles the "patch already
+  downloaded" reply);
+- the BT patcher's short-jump guard.
+
+Nothing touches the AWDL data path, the channel policy or the MAC path. Upstream moved the tag `v2.3.7-awdl-beta1` from
+`a7c325f` (the code we booted as B7) to `55c1294`.
+
+| Question | v2.4.3 | Against 1.1.3 on our AP (ch 100, DFS) |
+|---|---|---|
+| **Family AWDL data path (R-AWDL-DATA, #24)** | Its own Skywalk pools and queues, registered by the driver (`MtkAwdlInterface.cpp:2237-2288`). TX: `acceptTransmit` copies into its own buffer (`:1623`). RX goes into its own RX completion queue (`:1893-1903`). No `updateInterfaceDataStats` (by name, `_abi_0e28` or `0xe28`), no `inputPacket` call, no `cachePeer`; `setPEER_CACHE_CONTROL` only stores the request (`:207-210`) [V]. Whether the Family counts frames on that RX queue is the same open question as Apple's hand-off (RCA-24 §4) [U]. B7, which has the same data path, gave 155 B/s and 363 kB/s on ch 36 (§14) | **worse**: no AWDL at all on a DFS AP (next row) |
+| **Channel sequence, DFS (R-AWDL-HOME, #1)** | Accepts any sequence (it checks the length only) and then ignores it. AWDL runs only on the AP's own channel, and only if that is 1–13, 36–48 or 149–165 and not DFS or passive (`MtkMwx.cpp:12255-12261`). TX refuses any other channel (`:12310-12315`). No off-channel visits (README:28) [V] | **worse** |
+| **Private MAC (R-PMAC, #4)** | The same `planMacUpdate` as 1.1.3: kIOReturnBusy while up but not running, a radio restart while running (`WCL.hpp:19-28`, `AirportItlwmV2.cpp:1415-1449`); `setPRIVATE_MAC` unsupported; no mt76 four-command sequence [V] | same |
+| **iPhone BT (#12)** | B7's code plus the crash guard. 0489:e0e2 is listed (AirportMtkBtFw Info.plist `:333`), reported to the system as SRS_7922 (13d3:3568). Patches BlueTool and bluetoothd in memory (ext scans, scan enhancements and Enhanced Connections 0x2043/0x2085 off; `MtkLoadRomPatch` 0x72 → 0). Sends a fixed LE random address if the host set none. Nothing about LE PHY updates or resolvable private addresses. Needs `bt_pcie_srs=1 bt-transport-override=0` (the WBS risk for AirPods calls, §15) [V] | unknown (B7 failed the same way) |
+| **Parity** | `DisableIoMapper=true`, Lilu, BlueToolFixup and MtkWirelessBT removed, about 40 optional boot-args, two NVRAM keys, in-memory patches of bluetoothd and BlueTool, busy-wait retries up to 10 × 200 ms and 3 × 250 ms during attach [V] | — |
+| **Licence** | The files that matter have no header, "All rights reserved", or "adapted from ForbiddenItlwm (GPL-2.0)" (`MtkAwdlInterface.cpp:2-3`). Only three trivial BT headers say GPL-3.0-only (`Hci.h`, `FwData.h`, `AirportMtkBtFw.hpp`) [V] | nothing copyable |
+
+**Verdict.**
+- Our driver: **no rebase, no cherry-pick of code.** Ideas to re-derive from primary sources:
+  - the patch-semaphore and "already downloaded" retry, from mt76 (ISC), for W3;
+  - two MT7922 HCI facts for W7/W8: 0x2035 is refused (0x42) before 0x2036, and 0x2043 is refused with 0x0C;
+  - the e0e2 → SRS_7922 remap, only together with an answer on WBS.
+- Interim EFI set: **keep 1.1.3.** On the owner's DFS AP, v2.4.3 can't run AWDL at all. Its "500 MB in under a minute"
+  claim [U] would fit same-channel AWDL on a non-DFS AP, which ignores the Family's schedule; that isn't the parity
+  target.
+- #24 interim: the only measured lever stays option B of RCA-24 (`updateInterfaceDataStats` with real counts), on a base
+  we can build.

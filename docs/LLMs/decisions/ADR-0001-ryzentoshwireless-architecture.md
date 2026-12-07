@@ -208,13 +208,14 @@ If any fact is missing or different, `probe` declines Wi-Fi with one error line.
 Evidence: [RCA-24](../re/RCA-24-awdl-data-mode.md) (verified on 25G241), [RB-W2](../re/RB-W2-airportmtk-reevaluation.md) §16.
 It sharpens component 6 and RB-W2's R1 and R5.
 
-- **R-AWDL-DATA.** awdl0 data goes through the Family's own data path: RX frames go to `IO80211VirtualInterface::inputPacket`
-  (slot 362), and TX comes from the Family's per-peer queues. Only that path makes the Family count AWDL traffic (the
-  `monitorAWDLDataMode` counters), fill its peer cache and keep a Data schedule. That is how AppleBCMWLANCoreMac does it,
-  and it never calls `updateInterfaceDataStats`. Driver-owned Skywalk pools and queues for awdl0 (1.1.3's way) are not
-  allowed. A data-stats report through `updateInterfaceDataStats` (slot 453) is allowed only for counts the Family can't see
-  itself (for example TX-latency bins). It is never the source of the tx/rx counts. Open before W6 design: RE of the TX
-  hand-off (`IO80211AWDLPeerManager::getUnicastPackets`, `TxPacketRequest`).
+- **R-AWDL-DATA.** Every awdl0 frame is counted by the Family's peer manager the way it is on a Mac: the
+  `monitorAWDLDataMode` counters rise during a transfer, the peer is cached, and a Data schedule holds. AppleBCMWLANCoreMac
+  owns its Skywalk queues (its own queue subclasses) and never calls `updateInterfaceDataStats`, `inputPacket` or
+  `logSkywalkTxReqPacket` itself. So the counting happens on the Family's side of the queues, and our awdl0 queues must be
+  wired the same way. Generic queues with private callbacks and a private `output()` (1.1.3's way) are not allowed. A
+  data-stats report through `updateInterfaceDataStats` (slot 453) is allowed only for counts the Family can't see itself
+  (for example TX-latency bins), never as the source of the tx/rx counts. Open before W6 design: RE of that hand-off
+  (callers of the peer manager's `inputPacket`/`preQueuePacket` slots, and the base classes of Apple's queue subclasses).
 - **R-AWDL-HOME.** The driver accepts every channel sequence the Family sends that includes the AP's channel, DFS included.
   It returns "unsupported" only for channels the regulatory layer (component 5) forbids. The Family's Low Power and Infra
   Priority sequences must stick: no `Couldn't set channel sequence` and no `mismatch of channel sequence with Firmware` in

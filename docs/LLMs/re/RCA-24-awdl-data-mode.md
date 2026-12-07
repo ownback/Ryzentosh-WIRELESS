@@ -14,9 +14,10 @@ frames, and it has to be able to program the channel sequence it picks. MtkWirel
    printed `In AW: Tx:0 Rx:0 Prev Tx:0 Rx:0` in all 355 of its lines during the owner's test. So 1 s after the peer asks
    for data (`PeerDataPathRequest → Data`), the data-path threshold check sees nothing and drops the schedule
    (`RptDataPathThres → Idle`, then `IdleTimeout → Low Power`). The transfer then runs at Low Power duty, ~0.3 MB/s.
-2. **Why the counts are zero [V]:** on 25G241 those two counters are written only by the Family's own AWDL data path and
-   by `updateInterfaceDataStats`. 1.1.3 uses neither. It runs awdl0 traffic through Skywalk queues of its own and never
-   calls the Family's RX entry or the stats slot.
+2. **Why the counts are zero [V]:** on 25G241 those two counters are written only by the peer manager's own per-packet
+   functions (its RX and TX paths) and by `updateInterfaceDataStats`. 1.1.3 reaches none of them. It moves awdl0 traffic
+   through generic Skywalk queues with its own callbacks and its own `output()`, and it never calls the Family's RX entry,
+   its TX-log entry or the stats slot.
 3. **The channel-sequence rejection is a second defect, not the cause of the speed [V]/[I].** 1.1.3 refuses every sequence
    that contains the AP's channel (100, DFS): Low Power 1,788 times and Infra Priority 185 times in 45 minutes. The Data
    sequence holds only channel 44 and 6, and is never refused. So the rejection doesn't stop Data mode. It costs the
@@ -65,9 +66,12 @@ IO80211Family 1200.13.1, UUID `4184F404-9547-3499-A311-C1920829EA25`, the same b
   them `stats+0x30` → +0x790 and `stats+0xd8` → +0x794. The layout matches the ax210 project's 25G332 notes (MIT,
   `docs/reference/io80211-driver-contract.md` §2). [V]
 - Apple's x86 driver (AppleBCMWLANCoreMac, 25G241 KDK) references `updateInterfaceDataStats` only as an inherited vtable
-  entry in seven interface classes: no relocation in `__text` or `__got` and no `+0xe28` call [V]. So on a T2 Mac the counts
-  come from the Family's own data path, not from that slot [I]. The arm64e AppleBCMWLANCore wasn't readable with the bench's
-  otool [U].
+  entry in seven interface classes: no relocation in `__text` or `__got` and no `+0xe28` access at all [V]. It also never
+  calls `inputPacket` (+0xb50) or `logSkywalkTxReqPacket` (+0xb60) on an interface, directly or through the vtable [V]. Its
+  awdl0 frames move through its own Skywalk queue subclasses (`AppleBCMWLANSkywalkTx/RxSubmission/CompletionQueue`) [V]. So
+  owning the queues is Apple's model too. The counting happens on the Family's side of those queues: the peer manager's
+  `inputPacket` and `preQueuePacket` have no direct caller, so they are reached through a vtable [I]. Which hand-off reaches
+  them is open RE (§4). The arm64e AppleBCMWLANCore wasn't readable with the bench's otool [U].
 
 ### 2.3 What 1.1.3 does instead (binary and study-only source)
 
@@ -75,10 +79,11 @@ IO80211Family 1200.13.1, UUID `4184F404-9547-3499-A311-C1920829EA25`, the same b
   and `logSkywalkTxReqPacket` occur only as vtable entries (relocations in `__const`). The relocation for slot 453 sits
   at +0xe28 in both `AirportMtkSkywalkInterface` and `AirportMtkAwdlInterface`. No code calls `+0xe28` or the
   `inputPacket` slot (`+0xb50`). [V]
-- The source matches the binary [V]. `AirportMtkAwdlInterface::createDataPath` creates its own `IOSkywalkPacketBufferPool`s
-  and TX-submission, TX-completion and RX-completion queues. Its submit callback copies each packet into an mbuf and sends
-  it through the driver's own `output()`. Frames never reach the Family's peer-manager queues. That is also why the peer
-  cache stays empty.
+- The source matches the binary [V]. `AirportMtkAwdlInterface::createDataPath` creates generic `IOSkywalkPacketBufferPool`s
+  and TX-submission, TX-completion and RX-completion queues (`::withPool` with its own callbacks). Its submit callback copies
+  each packet into an mbuf and sends it through the driver's own `output()`. Whatever path the Family counts on, these
+  frames bypass it (the counters stay 0), and the peer cache stays empty too [V for the effect, I for the exact point of
+  bypass].
 
 ### 2.4 The ax210 project measured the same mechanism
 
@@ -91,7 +96,7 @@ are used here.
 
 | Option | What | Parity | Cost |
 |---|---|---|---|
-| A. Our driver (W6) | awdl0 data goes through the Family's path: RX through `IO80211VirtualInterface::inputPacket`, TX from the Family's per-peer queues. The counters, the peer cache and `HasActAirDrop` then work as on a Mac | **Apple's model** (AppleBCMWLANCoreMac never calls slot +0xe28) | Part of W6; needs RE of the TX hand-off (who asks for `getUnicastPackets`, `TxPacketRequest`) |
+| A. Our driver (W6) | awdl0 queues wired the way AppleBCMWLANCoreMac wires its Skywalk queue subclasses, so the Family's peer manager counts every frame. The counters, the peer cache and `HasActAirDrop` then work as on a Mac | **Apple's model** (AppleBCMWLANCoreMac never touches slot +0xe28) | Part of W6; needs RE of the RX and TX hand-off first (§4) |
 | B. Data-stats report | The driver keeps its own awdl0 path and calls `updateInterfaceDataStats` with the real counts once per AWDL slot (ax210's fix) | Uses a Family API with its intended meaning, but Apple's x86 driver doesn't take this route. Leaves the peer cache empty. A bridge, not the target | Small; any driver that keeps a private awdl0 path |
 | C. AirportMtkWlan v2.4.x | Upstream claims two-way AirDrop on RZ616 | Depends on what it does: verdict pending (#18 step 3) | Rebase or candidate; see that verdict |
 
@@ -105,6 +110,11 @@ AirportMtkWlan), or v2.4.x if it already does A or B. RyzentoshWireless.kext tak
   and after the fix (the #1 slot-split test).
 - The Infra Priority sequence (78 % infra) is also refused. During an AirDrop with infra traffic that is the state a Mac
   uses (ax210 §3), so a fix has to make the Family's Infra Priority sequence stick too.
-- The TX hand-off of the Family's native AWDL path (A) is not reverse engineered yet.
+- The hand-off of Apple's native path (A) is not reverse engineered yet. Find the vtable slots of
+  `IO80211PeerManager::inputPacket` and `::preQueuePacket` and their callers, and how AppleBCMWLANCoreMac's queue
+  subclasses connect to them (their base classes and the Family's queue callbacks). First result [V]: the slots are +0x230
+  (`inputPacket`) and +0x130 (`preQueuePacket`) in both `IO80211PeerManager` and `IO80211AWDLPeerManager`, and no data-path
+  function in the x86 Family calls either slot. So on x86 the counts come from elsewhere (another kext, or an event the
+  driver posts) [U]. This RE decides R-AWDL-DATA's exact form before W6.
 - Throughput ceiling: ax210 reached ≥1 MB/s with B, and a Mac does far more. The pass bar stays a real Mac on the same AP
   (ADR-0001 §Consequences).
