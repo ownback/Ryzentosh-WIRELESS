@@ -202,3 +202,23 @@ IOKit matching follows from the order only if the subsystem means what it does i
 
 If any fact is missing or different, `probe` declines Wi-Fi with one error line. The owner or the Orchestrator sees it with
 `/usr/bin/log show --last boot --predicate 'subsystem == "com.ryzentosh.wireless"'` (it names the fact that failed, and the observed UUID for an unknown kernel). Bluetooth isn't affected.
+
+## Amendment 2026-12-07 (#24, #1; ownback/Ryzentosh#18): AWDL data path and the home channel
+
+Evidence: [RCA-24](../re/RCA-24-awdl-data-mode.md) (verified on 25G241), [RB-W2](../re/RB-W2-airportmtk-reevaluation.md) §16.
+It sharpens component 6 and RB-W2's R1 and R5.
+
+- **R-AWDL-DATA.** awdl0 data goes through the Family's own data path: RX frames go to `IO80211VirtualInterface::inputPacket`
+  (slot 362), and TX comes from the Family's per-peer queues. Only that path makes the Family count AWDL traffic (the
+  `monitorAWDLDataMode` counters), fill its peer cache and keep a Data schedule. That is how AppleBCMWLANCoreMac does it,
+  and it never calls `updateInterfaceDataStats`. Driver-owned Skywalk pools and queues for awdl0 (1.1.3's way) are not
+  allowed. A data-stats report through `updateInterfaceDataStats` (slot 453) is allowed only for counts the Family can't see
+  itself (for example TX-latency bins). It is never the source of the tx/rx counts. Open before W6 design: RE of the TX
+  hand-off (`IO80211AWDLPeerManager::getUnicastPackets`, `TxPacketRequest`).
+- **R-AWDL-HOME.** The driver accepts every channel sequence the Family sends that includes the AP's channel, DFS included.
+  It returns "unsupported" only for channels the regulatory layer (component 5) forbids. The Family's Low Power and Infra
+  Priority sequences must stick: no `Couldn't set channel sequence` and no `mismatch of channel sequence with Firmware` in
+  an AirDrop window. Whether AWDL may transmit on a DFS home channel follows the Family's DFS-proxy decision, read from the
+  KDK before W6 [U]. Off the home channel, RB-W2's R2/R3 apply.
+- **Tests:** two TESTPLAN rows (the Family counts AWDL frames during a transfer; the sequences stick and the slot split is
+  measured against a Mac).
