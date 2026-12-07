@@ -40,10 +40,19 @@ grab kernel.log 'process == "kernel" AND (eventMessage CONTAINS[c] "bluetooth" O
 grab configd.log 'process == "configd" AND (eventMessage CONTAINS[c] "bluetooth" OR eventMessage CONTAINS[c] "PAN" OR eventMessage CONTAINS "bridge")'
 [ "$fail" = 0 ] || { echo "T2a $label: capture failed, no summary" >&2; exit 1; }
 /sbin/ifconfig -a > "$out/ifconfig.txt" 2>/dev/null || true
-# Crash reports written inside the window only.
-find /Library/Logs/DiagnosticReports "$HOME/Library/Logs/DiagnosticReports" -type f \
-    \( -iname '*bluetoothd*' -o -iname '*BlueTool*' \) -newermt "$start" ! -newermt "$end" \
-    > "$out/crashes.txt" 2>/dev/null || true
+# Crash reports written inside the window only. A failed search (for example a
+# time that `find -newermt` can't parse) stops the script instead of reading 0.
+set --
+for d in /Library/Logs/DiagnosticReports "$HOME/Library/Logs/DiagnosticReports"; do
+    [ -d "$d" ] && set -- "$@" "$d"
+done
+: > "$out/crashes.txt"
+if [ $# -gt 0 ] && ! find "$@" -type f \( -iname '*bluetoothd*' -o -iname '*BlueTool*' \) \
+        -newermt "$start" ! -newermt "$end" > "$out/crashes.txt" 2> "$out/crashes.err"; then
+    echo "FAILED: crash-report search ($(head -1 "$out/crashes.err"))" >&2
+    echo "T2a $label: capture failed, no summary" >&2
+    exit 1
+fi
 
 count() { grep -c -E "$1" "$2" 2>/dev/null || true; }
 b="$out/bluetoothd.log"

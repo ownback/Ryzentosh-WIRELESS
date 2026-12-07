@@ -214,7 +214,7 @@ replaces RB-W2's R1 ("report AWDL RX/TX to IO80211"), which assumed a report was
   this: 0 counts, Data dropped after 1.0–1.6 s [V].
   - **Open, decided by the W6 RE (RCA-24 §4):** how a driver's Skywalk queues must be wired so that this happens. Apple's
     x86 driver owns its queues (queue subclasses) and touches none of `updateInterfaceDataStats`, `inputPacket` or
-    `logSkywalkTxReqPacket` [V]. Its counting path is unknown, and arm64e is unread [U].
+    `logSkywalkTxReqPacket` [V] (two calls through `logTxPacket`'s slot are untraced). Its counting path is unknown, and arm64e is unread [U].
   - Until then two things are not decided: whether generic `::withPool` queues with private callbacks (1.1.3's way) can
     meet the outcome, and whether `updateInterfaceDataStats` (slot 453) has any place.
 - **R-AWDL-HOME.** The driver accepts every channel sequence the Family sends that includes the AP's channel, DFS
