@@ -2,7 +2,8 @@
 
 Issue: [WIRELESS#24](https://github.com/ownback/Ryzentosh-WIRELESS/issues/24), root issue ownback/Ryzentosh#18.
 Author: Project Lead, claude-opus-5-5/xhigh, 2026-12-07; revised after the Fable review of PR #25.
-Status: **proximate cause verified; the hand-off a counting driver uses is unknown** (§4, W6 RE).
+Status: **cause found** [V]: 1.1.3 never calls the awdl0 interface's per-frame hooks, which Apple's bus kext calls
+([RE-W6](RE-W6-awdl-accounting.md)). That calling them makes Data hold on our chip is [I] until a W6 candidate.
 
 Tags: **[V]** verified here (log, binary or disassembly on this machine), **[I]** inferred, **[U]** unknown.
 
@@ -22,8 +23,9 @@ Tags: **[V]** verified here (log, binary or disassembly on this machine), **[I]*
 3. **[V] 1.1.3 calls none of the interface entries that feed those counters.** It doesn't call
    `updateInterfaceDataStats`, `inputPacket`, `logSkywalkTxReqPacket` or `logTxPacket` (§2.3). It moves awdl0 traffic through generic
    Skywalk queues with its own callbacks and its own `output()`.
-   - [U] What a counting driver does differently: Apple's x86 driver doesn't call those entries either (§2.2). The hand-off
-     is open RE (§4).
+   - [V] What a counting driver does differently: Apple's x86 bus kext (AppleBCMWLANBusInterfacePCIeMac) calls
+     `inputPacket` on RX and `logSkywalkTxReqPacket`/`logTxPacket` on TX from its own queue classes, once per frame
+     (RE-W6 §6). The Family and IOSkywalk never call them for the driver.
 4. **The refusal of sequences with the DFS home channel is a second defect.**
    - [V] The two Data sequences, with only 44 and 6, were never refused, and Data dropped on zero counts, not on a refusal.
    - [I] The refusal costs the home-channel slot (the Low Power sequence programs four slots, 100/44/6/44, so one of
@@ -77,19 +79,24 @@ channels, and `AirportMtkAwdlInterface.cpp:3586` refuses the whole sequence if a
   - `updateLocalCounters` ← only `IO80211SkywalkInterface::updateInterfaceDataStats` (slot 453, +0xe28). That function also
     feeds the interface monitor (`recordInterfaceTxRxCounts`, four TX-latency bin blocks of 0x140 bytes from +0x180) and
     copies `stats+0x30` → +0x790 and `stats+0xd8` → +0x794. The layout matches ax210's 25G332 notes (§2.4).
-- **Indirect callers [V for the search, U for the answer]:**
-  - In the Family, no function calls the interfaces' +0xb50 or +0xb60, or +0xe28.
-  - In both peer-manager vtables, `inputPacket` is at +0x230 and `preQueuePacket` at +0x130. No data-path function calls
-    those slots; the hits are on unrelated objects.
-  - Not checked: callers of `IO80211AWDLPeerManager::getUnicastPackets`, and function-pointer references (in progress, §4).
+- **Indirect callers [V]** (RE-W6 §2):
+  - In the Family, no function calls the interfaces' +0xb50, +0xb60, +0xb38 or +0xe28, and no table or `leaq` takes
+    their address (x86_64 and arm64e).
+  - Correction: `IO80211VirtualInterface::inputPacket` does reach the peer manager's `inputPacket` (+0x230) by a
+    load-then-jump, but only for role 7 (generic peer manager). awdl0 is role 6.
+  - The `getUnicastPackets` chain starts at the exported `dequeueTxPackets`, which nothing in the Family or Apple's x86
+    kexts calls.
 - **Apple's x86 driver** (AppleBCMWLANCoreMac, 25G241 KDK):
   - [V] `updateInterfaceDataStats` appears only as an inherited vtable entry in seven interface classes. There is no
     relocation in `__text` or `__got`, no `+0xe28` displacement, and no call at +0xb50 or +0xb60 on an interface.
-  - [U] Its two calls through +0xb38 (in `watchdog` and debug `cmdStopDataPath`) weren't traced to an object.
+  - Its two calls through +0xb38 (`watchdog`, debug `cmdStopDataPath`) pass one integer to the object at core+0x128→+0x1530
+    [V], so [I] another class (the bus layer), not `logTxPacket`.
   - [V] Its awdl0 frames move through its own Skywalk queue subclasses (`AppleBCMWLANSkywalkTx/RxSubmission/CompletionQueue`),
     so owning the queues is Apple's model too.
-  - [U] How its frames get counted.
-  - [U] The arm64e AppleBCMWLANCore wasn't readable with the bench's otool.
+  - [V] Its frames get counted by its bus kext AppleBCMWLANBusInterfacePCIeMac, whose `AppleBCMWLANPCIeSkywalk*Queue`
+    classes call +0xb50, +0xb60, +0xb38 and +0xb40 on `queue->getInterface()` (RE-W6 §6). Which RX path carries awdl0
+    is [U].
+  - arm64e: the Family's side is the same (RE-W6 §5); the arm64e bus kext wasn't read.
 
 ### 2.3 What 1.1.3 does (binary, and study-only source)
 
@@ -113,7 +120,7 @@ channels, and `AirportMtkAwdlInterface.cpp:3586` refuses the whole sequence if a
 
 | Option | What | Parity | Status |
 |---|---|---|---|
-| A. Our driver (W6) | The Family counts every awdl0 frame the way it does with Apple's driver (R-AWDL-DATA), so Data holds for a transfer | Apple's model | The hand-off is open RE (§4) |
+| A. Our driver (W6) | Our datapath calls the awdl0 hooks once per frame, as Apple's bus kext does (R-AWDL-DATA), so Data holds for a transfer | Apple's model | Hooks known (RE-W6); argument layouts open |
 | B. Data-stats report | The driver keeps its own awdl0 path and calls `updateInterfaceDataStats` with real counts once per slot (ax210's fix) | A bridge: Apple's x86 driver doesn't use +0xe28 (arm64e [U]) | **Rejected for the interim** (Orchestrator, 2026-12-07): a 1.1.3 patch would be a GPL-2.0-only fork we'd have to ship, and ~1 MB/s is far from a Mac |
 | C. AirportMtkWlan v2.4.x | Upstream claims two-way AirDrop on RZ616 | — | **Decided: no** (RB-W2 §17). The same own-queue data path, and no AWDL at all on a DFS AP |
 
@@ -122,12 +129,9 @@ Release-note line until then: "AirDrop works but is slow (~0.3 MB/s) until Ryzen
 
 ## 4. Still open
 
-- **The hand-off (decides R-AWDL-DATA's form).** How do frames in a driver's Skywalk queues reach the peer manager's
-  counters?
-  - Find function-pointer references to the counting functions, in IO80211Family and IOSkywalkFamily.
-  - Find the base classes of Apple's queue subclasses and the callbacks the Family registers for them.
-  - Read the arm64e slice.
-  - A W6 RE Worker is on it (ipsw + REA on the Dell).
+- **The hand-off: answered** in [RE-W6](RE-W6-awdl-accounting.md). Left for the W6 design: which RX path Apple's bus
+  kext uses for awdl0, the `packet_info_tag` and `PacketSkywalkScratch` layouts, and (at runtime) whether the iPhone
+  resolves as an AWDL peer, since RX without a peer is dropped uncounted.
 - How much the refused home-channel slot costs once Data holds: measure on ch 100 before and after the fix (#1 slot-split
   test).
 - The Infra Priority sequence (78 % infra) is also refused. A fix has to make it stick too.

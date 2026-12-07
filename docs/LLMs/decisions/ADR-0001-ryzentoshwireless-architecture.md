@@ -212,11 +212,13 @@ replaces RB-W2's R1 ("report AWDL RX/TX to IO80211"), which assumed a report was
   `monitorAWDLDataMode` counters rise and track the driver's own awdl0 frame counters, and the Data (or Infra Priority)
   schedule holds until the transfer ends. The reference is the same log lines from a real Mac on the same AP. 1.1.3 fails
   this: 0 counts, Data dropped after 1.0–1.6 s [V].
-  - **Open, decided by the W6 RE (RCA-24 §4):** how a driver's Skywalk queues must be wired so that this happens. Apple's
-    x86 driver owns its queues (queue subclasses) and touches none of `updateInterfaceDataStats`, `inputPacket` or
-    `logSkywalkTxReqPacket` [V] (two calls through `logTxPacket`'s slot are untraced). Its counting path is unknown, and arm64e is unread [U].
-  - Until then two things are not decided: whether generic `::withPool` queues with private callbacks (1.1.3's way) can
-    meet the outcome, and whether `updateInterfaceDataStats` (slot 453) has any place.
+  - **How (W6 RE, [RE-W6](../re/RE-W6-awdl-accounting.md), 2026-12-07):** our datapath calls the awdl0 interface's
+    hooks once per frame, as Apple's x86 bus kext does from its own queue classes [V]: `inputPacket` (slot 362) for each
+    received frame, delivered only if it returns 1 (Apple's ring-drain path drops the frame on 0); `logSkywalkTxReqPacket` (slot 364) with `isUnicast` for each
+    dequeued frame; `logTxCompletionPacket` on completion. Our own queue classes are fine; Apple owns its queues too.
+    `updateInterfaceDataStats` (slot 453) isn't used for the counts.
+  - Open for the W6 design: which RX path Apple uses for awdl0, and the `packet_info_tag` and `PacketSkywalkScratch`
+    layouts [U].
 - **R-AWDL-HOME.** The driver accepts every channel sequence the Family sends that includes the AP's channel, DFS
   included. It refuses only channels the regulatory layer (component 5) forbids. The Family's Low Power and Infra Priority
   sequences must stick: no `Couldn't set channel sequence` and no `mismatch of channel sequence with Firmware` during an
