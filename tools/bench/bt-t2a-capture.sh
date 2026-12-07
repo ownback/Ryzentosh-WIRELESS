@@ -27,18 +27,23 @@ out="$HOME/rz-bt-t2a/$label"
 mkdir -p "$out"
 chmod 700 "$HOME/rz-bt-t2a" "$out"
 
-"$LOG" show --start "$start" --end "$end" --style compact \
-    --predicate 'process == "bluetoothd" OR process == "BlueTool"' \
-    > "$out/bluetoothd.log" 2>/dev/null || true
-"$LOG" show --start "$start" --end "$end" --style compact \
-    --predicate 'process == "kernel" AND (eventMessage CONTAINS[c] "bluetooth" OR eventMessage CONTAINS[c] "Mtk" OR eventMessage CONTAINS[c] "PAN")' \
-    > "$out/kernel.log" 2>/dev/null || true
-"$LOG" show --start "$start" --end "$end" --style compact \
-    --predicate 'process == "configd" AND (eventMessage CONTAINS[c] "bluetooth" OR eventMessage CONTAINS[c] "PAN" OR eventMessage CONTAINS "bridge")' \
-    > "$out/configd.log" 2>/dev/null || true
+# A bad time argument makes `log show` fail; say so instead of printing zero counts.
+fail=0
+grab() { # grab FILE PREDICATE
+    if ! "$LOG" show --start "$start" --end "$end" --style compact --predicate "$2" > "$out/$1" 2> "$out/$1.err"; then
+        echo "FAILED: log show for $1 ($(head -1 "$out/$1.err"))" >&2
+        fail=1
+    fi
+}
+grab bluetoothd.log 'process == "bluetoothd" OR process == "BlueTool"'
+grab kernel.log 'process == "kernel" AND (eventMessage CONTAINS[c] "bluetooth" OR eventMessage CONTAINS[c] "Mtk" OR eventMessage CONTAINS[c] "PAN")'
+grab configd.log 'process == "configd" AND (eventMessage CONTAINS[c] "bluetooth" OR eventMessage CONTAINS[c] "PAN" OR eventMessage CONTAINS "bridge")'
+[ "$fail" = 0 ] || { echo "T2a $label: capture failed, no summary" >&2; exit 1; }
 /sbin/ifconfig -a > "$out/ifconfig.txt" 2>/dev/null || true
-ls -1 /Library/Logs/DiagnosticReports "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null \
-    | grep -i -E 'bluetoothd|BlueTool' > "$out/crashes.txt" || true
+# Crash reports written inside the window only.
+find /Library/Logs/DiagnosticReports "$HOME/Library/Logs/DiagnosticReports" -type f \
+    \( -iname '*bluetoothd*' -o -iname '*BlueTool*' \) -newermt "$start" ! -newermt "$end" \
+    > "$out/crashes.txt" 2>/dev/null || true
 
 count() { grep -c -E "$1" "$2" 2>/dev/null || true; }
 b="$out/bluetoothd.log"
@@ -59,7 +64,7 @@ grep -o -E 'STATUS [0-9]+' "$b" 2>/dev/null | sort | uniq -c \
 echo "Unknown chipset faults:         $(count 'Unknown chipset' "$b")"
 # A relaunch shows as more than one bluetoothd PID in the window.
 echo "bluetoothd PIDs in the window:  $(grep -o -E ' bluetoothd\[[0-9]+' "$b" 2>/dev/null | sort -u | wc -l | tr -d ' ')"
-echo "crash reports for bluetoothd/BlueTool: $(wc -l < "$out/crashes.txt" | tr -d ' ')"
+echo "crash reports in the window (bluetoothd/BlueTool): $(wc -l < "$out/crashes.txt" | tr -d ' ')"
 # A PAN link shows up as a network interface with an IPv4 address from the
 # phone (172.20.10.0/28 for Personal Hotspot). Print only whether it exists.
 if grep -q -E 'inet 172\.20\.10\.' "$out/ifconfig.txt"; then

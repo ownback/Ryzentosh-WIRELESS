@@ -205,21 +205,26 @@ If any fact is missing or different, `probe` declines Wi-Fi with one error line.
 
 ## Amendment 2026-12-07 (#24, #1; ownback/Ryzentosh#18): AWDL data path and the home channel
 
-Evidence: [RCA-24](../re/RCA-24-awdl-data-mode.md) (verified on 25G241), [RB-W2](../re/RB-W2-airportmtk-reevaluation.md) §16.
-It sharpens component 6 and RB-W2's R1 and R5.
+Evidence: [RCA-24](../re/RCA-24-awdl-data-mode.md) (25G241), [RB-W2](../re/RB-W2-airportmtk-reevaluation.md) §16. This
+replaces RB-W2's R1 ("report AWDL RX/TX to IO80211"), which assumed a report was the mechanism, and sharpens R5.
 
-- **R-AWDL-DATA.** Every awdl0 frame is counted by the Family's peer manager the way it is on a Mac: the
-  `monitorAWDLDataMode` counters rise during a transfer, the peer is cached, and a Data schedule holds. AppleBCMWLANCoreMac
-  owns its Skywalk queues (its own queue subclasses) and never calls `updateInterfaceDataStats`, `inputPacket` or
-  `logSkywalkTxReqPacket` itself. So the counting happens on the Family's side of the queues, and our awdl0 queues must be
-  wired the same way. Generic queues with private callbacks and a private `output()` (1.1.3's way) are not allowed. A
-  data-stats report through `updateInterfaceDataStats` (slot 453) is allowed only for counts the Family can't see itself
-  (for example TX-latency bins), never as the source of the tx/rx counts. Open before W6 design: RE of that hand-off
-  (callers of the peer manager's `inputPacket`/`preQueuePacket` slots, and the base classes of Apple's queue subclasses).
-- **R-AWDL-HOME.** The driver accepts every channel sequence the Family sends that includes the AP's channel, DFS included.
-  It returns "unsupported" only for channels the regulatory layer (component 5) forbids. The Family's Low Power and Infra
-  Priority sequences must stick: no `Couldn't set channel sequence` and no `mismatch of channel sequence with Firmware` in
-  an AirDrop window. Whether AWDL may transmit on a DFS home channel follows the Family's DFS-proxy decision, read from the
-  KDK before W6 [U]. Off the home channel, RB-W2's R2/R3 apply.
-- **Tests:** two TESTPLAN rows (the Family counts AWDL frames during a transfer; the sequences stick and the slot split is
-  measured against a Mac).
+- **R-AWDL-DATA (outcome).** The Family counts awdl0 traffic the way it does on a Mac. During a transfer, the
+  `monitorAWDLDataMode` counters rise and track the driver's own awdl0 frame counters, and the Data (or Infra Priority)
+  schedule holds until the transfer ends. The reference is the same log lines from a real Mac on the same AP. 1.1.3 fails
+  this: 0 counts, Data dropped after 1.0–1.6 s [V].
+  - **Open, decided by the W6 RE (RCA-24 §4):** how a driver's Skywalk queues must be wired so that this happens. Apple's
+    x86 driver owns its queues (queue subclasses) and touches none of `updateInterfaceDataStats`, `inputPacket` or
+    `logSkywalkTxReqPacket` [V]. Its counting path is unknown, and arm64e is unread [U].
+  - Until then two things are not decided: whether generic `::withPool` queues with private callbacks (1.1.3's way) can
+    meet the outcome, and whether `updateInterfaceDataStats` (slot 453) has any place.
+- **R-AWDL-HOME.** The driver accepts every channel sequence the Family sends that includes the AP's channel, DFS
+  included. It refuses only channels the regulatory layer (component 5) forbids. The Family's Low Power and Infra Priority
+  sequences must stick: no `Couldn't set channel sequence` and no `mismatch of channel sequence with Firmware` during an
+  AirDrop.
+  - **Default until the RE is done:** on a DFS home channel the radio stays on the AP channel in that slot and listens, but
+    never transmits AWDL frames (RB-W2 R5).
+  - Whether AWDL may transmit there follows the Family's DFS-proxy logic (`IO80211P2PDFSProxyManager::setDFSProxy`,
+    `IO80211AWDLPeerManager::dfsProxyModeAllowedWithReason`), read from the KDK before W6 [U].
+  - Off the home channel, RB-W2's R2/R3 apply.
+- **Tests:** two TESTPLAN rows: the Family counts AWDL frames during a transfer, and the sequences stick with the slot
+  split compared against a Mac.

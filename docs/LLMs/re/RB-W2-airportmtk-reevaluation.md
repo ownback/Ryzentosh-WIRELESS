@@ -459,7 +459,7 @@ Read-only: source `424f976`, system log 18:30–18:38, the live ROC trace (32 en
 Judged against v2.4.3 (`da2d60b`, released 2026-12-06), by code reading only: nothing built, downloaded or booted. Worker
 claude-opus-5-5/high, spot-checked by the Lead (claude-opus-5-5/xhigh). [V] read in code, [I] inferred, [U] unknown.
 
-**v2.4.0 relabels the v2.3.x driver [V].** From v2.3.9 to v2.4.3 the driver source changes in four files (80 lines added,
+**v2.4.0 relabels the v2.3.x driver [V].** From `v2.3.9-awdl-beta1` to v2.4.3 the driver source changes in four files (80 lines added,
 31 removed):
 - an MT7921-only AWDL VHT80 default (RZ616 is unchanged);
 - a Sequoia-only role guard;
@@ -476,13 +476,13 @@ Nothing touches the AWDL data path, the channel policy or the MAC path. Upstream
 | **Channel sequence, DFS (R-AWDL-HOME, #1)** | Accepts any sequence (it checks the length only) and then ignores it. AWDL runs only on the AP's own channel, and only if that is 1–13, 36–48 or 149–165 and not DFS or passive (`MtkMwx.cpp:12255-12261`). TX refuses any other channel (`:12310-12315`). No off-channel visits (README:28) [V] | **worse** |
 | **Private MAC (R-PMAC, #4)** | The same `planMacUpdate` as 1.1.3: kIOReturnBusy while up but not running, a radio restart while running (`WCL.hpp:19-28`, `AirportItlwmV2.cpp:1415-1449`); `setPRIVATE_MAC` unsupported; no mt76 four-command sequence [V] | same |
 | **iPhone BT (#12)** | B7's code plus the crash guard. 0489:e0e2 is listed (AirportMtkBtFw Info.plist `:333`), reported to the system as SRS_7922 (13d3:3568). Patches BlueTool and bluetoothd in memory (ext scans, scan enhancements and Enhanced Connections 0x2043/0x2085 off; `MtkLoadRomPatch` 0x72 → 0). Sends a fixed LE random address if the host set none. Nothing about LE PHY updates or resolvable private addresses. Needs `bt_pcie_srs=1 bt-transport-override=0` (the WBS risk for AirPods calls, §15) [V] | unknown (B7 failed the same way) |
-| **Parity** | `DisableIoMapper=true`, Lilu, BlueToolFixup and MtkWirelessBT removed, about 40 optional boot-args, two NVRAM keys, in-memory patches of bluetoothd and BlueTool, busy-wait retries up to 10 × 200 ms and 3 × 250 ms during attach [V] | — |
+| **Parity** | `DisableIoMapper=true` and Lilu; BlueToolFixup and MtkWirelessBT must be removed; about 40 optional boot-args, two NVRAM keys, in-memory patches of bluetoothd and BlueTool, busy-wait retries up to 10 × 200 ms and 3 × 250 ms during attach [V] | — |
 | **Licence** | The files that matter have no header, "All rights reserved", or "adapted from ForbiddenItlwm (GPL-2.0)" (`MtkAwdlInterface.cpp:2-3`). Only three trivial BT headers say GPL-3.0-only (`Hci.h`, `FwData.h`, `AirportMtkBtFw.hpp`) [V] | nothing copyable |
 
 **Verdict.**
 - Our driver: **no rebase, no cherry-pick of code.** Ideas to re-derive from primary sources:
   - the patch-semaphore and "already downloaded" retry, from mt76 (ISC), for W3;
-  - two MT7922 HCI facts for W7/W8: 0x2035 is refused (0x42) before 0x2036, and 0x2043 is refused with 0x0C;
+  - two MT7922 HCI facts for W7/W8, read in upstream's code and unverified until our own trace [U]: 0x2035 is refused (0x42) before 0x2036, and 0x2043 is refused with 0x0C;
   - the e0e2 → SRS_7922 remap, only together with an answer on WBS.
 - Interim EFI set: **keep 1.1.3.** On the owner's DFS AP, v2.4.3 can't run AWDL at all. Its "500 MB in under a minute"
   claim [U] would fit same-channel AWDL on a non-DFS AP, which ignores the Family's schedule; that isn't the parity

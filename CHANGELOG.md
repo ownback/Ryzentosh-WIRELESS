@@ -14,4 +14,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Release stages: researc
 - 2026-12-01: W3 bring-up sequence, register map and reset coordinator against a simulated chip (draft, WIRELESS#6); negative tests for the symbol check (WIRELESS#20).
 - 2026-12-01: tools/ci.sh: CI builds the kext and runs the host tests and the layout check; KDK checks are skipped without a KDK.
 - 2026-12-06: Requirement R-PMAC (a private Wi-Fi address is the radio's own address) in ADR-0001's test plan, PLAN-W3-W6 and TESTPLAN, from ownback/Ryzentosh#4; `tools/bench/privmac-capture.sh` for the bench check.
-- 2026-12-07: RCA for slow AirDrop (#24): the Family never sees AWDL frames on 1.1.3; requirements R-AWDL-DATA and R-AWDL-HOME (ADR-0001 amendment) and two TESTPLAN rows. RB-W2 and ADR-0002 folded in from #17 (ADR-0002 accepted, option 3).
+- 2026-12-07: RCA for slow AirDrop (#24): the Family never sees AWDL frames on 1.1.3; requirements R-AWDL-DATA and R-AWDL-HOME (ADR-0001 amendment) and two TESTPLAN rows. RB-W2 and ADR-0002 folded in from #17 (ADR-0002 accepted, option 3). `tools/bench/bt-t2a-capture.sh` for the iPhone PAN test (#12).
