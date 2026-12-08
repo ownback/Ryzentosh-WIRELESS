@@ -31,6 +31,7 @@ struct Packet {
     uint32_t length = 0;
     Scratch scratch;
     bool marked = false;
+    bool nullBuffer = false;
 };
 } // namespace awdl
 } // namespace rzw
@@ -72,6 +73,7 @@ struct Mock : awdl::HookSink, awdl::PacketAccess, awdl::DeliveryQueue, awdl::Fre
     bool peerManager = true;
     uint8_t roleValue = awdl::kAwdlRole;
     bool enabled = true;
+    int32_t interfaceIdValue = 3;
     bool ready = true;
     // queue and ring
     bool queueAccepts = true;
@@ -127,11 +129,11 @@ struct Mock : awdl::HookSink, awdl::PacketAccess, awdl::DeliveryQueue, awdl::Fre
         events.push_back(e);
     }
 
-    uint8_t *buffer(Packet *p) override { return p->buffer.data(); }
-    uint32_t dataOffset(Packet *p) override { return p->offset; }
+    uint8_t *buffer(Packet *p) override { return p->nullBuffer ? nullptr : p->buffer.data(); }
+    uint16_t dataOffset(Packet *p) override { return static_cast<uint16_t>(p->offset); }
     uint32_t dataLength(Packet *p) override { return p->length; }
     uint32_t bufferSize(Packet *p) override { return static_cast<uint32_t>(p->buffer.size()); }
-    void setData(Packet *p, uint32_t offset, uint32_t length) override
+    void setData(Packet *p, uint8_t offset, uint32_t length) override
     {
         p->offset = offset;
         p->length = length;
@@ -153,6 +155,7 @@ struct Mock : awdl::HookSink, awdl::PacketAccess, awdl::DeliveryQueue, awdl::Fre
     bool hasPeerManager() override { return peerManager; }
     uint8_t role() override { return roleValue; }
     bool interfaceEnabled() override { return enabled; }
+    int32_t interfaceId() override { return interfaceIdValue; }
     bool chipReady() override { return ready; }
 
     bool isMarked(Packet *p) override { return p->marked; }
@@ -234,6 +237,7 @@ static std::unique_ptr<Packet> txPacket(const uint8_t *dst, size_t payload, uint
     return p;
 }
 
+
 static void testScratch()
 {
     Mock m;
@@ -267,7 +271,7 @@ static void testScratch()
         CHECK(e && zero(e->scratchBytes, 0, 0x30, 0x18, 0x19)); // time 0: the Family skips the histogram
     }
 
-    // TX zeroes the scratch at every dequeue, before the hook.
+    // TX zeroes the scratch of every unmarked dequeued packet, before the hook (Apple 0x3238).
     Mock m3;
     Datapath d3(m3.env());
     auto t = txPacket(kDst, 4);
@@ -276,6 +280,20 @@ static void testScratch()
     const Event *req = m3.first(Kind::TxReq);
     CHECK(req && req->scratch == &t->scratch && zero(req->scratchBytes, 0, 0x30));
     CHECK(alignof(awdl::Scratch) == 8 && sizeof(awdl::Scratch) == 0x30);
+
+    // A group first pass is zeroed before the stash; the marked packet keeps its scratch (0x322f/0x3236).
+    Mock m4;
+    Datapath d4(m4.env());
+    auto g = txPacket(kGroup, 4);
+    fill(g->scratch, 0x66);
+    CHECK(d4.transmit(g.get(), 0) == TxOutcome::Stashed);
+    const Event *st = m4.first(Kind::Stash);
+    CHECK(st && zero(st->scratchBytes, 0, 0x30));
+    fill(g->scratch, 0x66);
+    g->marked = true;
+    CHECK(d4.transmit(g.get(), 0) == TxOutcome::Submitted);
+    const Event *mr = m4.first(Kind::TxReq);
+    CHECK(mr && mr->scratchBytes == Bytes(0x30, 0x66));
 }
 
 static void testRxStrip()
@@ -299,9 +317,11 @@ static void testRxStrip()
     for (size_t i = 0; i < 20; ++i)
         want.push_back(static_cast<uint8_t>(0xa0 + i));
     CHECK(in->data == want);
-    CHECK(!in->heldOnEntry);  // a zeroed out byte
-    CHECK(!in->extended);     // Apple always passes false
+    CHECK(!in->heldOnEntry); // a zeroed out byte
+    CHECK(!in->extended);    // Apple always passes false
     CHECK(p->offset == 48 && p->length == length - 16);
+    // inputPacket comes before the stage.
+    CHECK(m.events.size() == 2 && m.events[0].kind == Kind::Input && m.events[1].kind == Kind::Stage);
 
     // The minimum frame still has its EtherType after the strip.
     Mock m2;
@@ -310,11 +330,19 @@ static void testRxStrip()
     CHECK(min->length == awdl::kMinRxFrame);
     CHECK(d2.receive(min.get(), 0, 0) == RxOutcome::Delivered);
     CHECK(m2.first(Kind::Input) && m2.first(Kind::Input)->length == awdl::kEthernetHeader);
+
+    // The largest offset whose stripped form still fits Skywalk's 8-bit headroom.
+    Mock m3;
+    Datapath d3(m3.env());
+    auto edge = rxPacket(kDst, 8, awdl::kMaxHeadroom - 16);
+    CHECK(d3.receive(edge.get(), 0, 0) == RxOutcome::Delivered);
+    CHECK(edge->offset == awdl::kMaxHeadroom);
 }
 
 static void testRxMalformed()
 {
-    // Too short, and each of the seven SNAP bytes Apple compares (RE-W6b §4.1, 0xb20f-0xb238).
+    // Too short, each of the seven SNAP bytes Apple compares (RE-W6b §4.1, 0xb20f-0xb238), a frame past the
+    // buffer, an offset past the buffer, a null buffer, and an offset whose stripped form passes 0xff.
     std::vector<std::unique_ptr<Packet>> bad;
     auto shortFrame = rxPacket(kDst, 0);
     shortFrame->length = awdl::kMinRxFrame - 1;
@@ -325,17 +353,26 @@ static void testRxMalformed()
         bad.push_back(std::move(p));
     }
     auto outside = rxPacket(kDst, 8);
-    outside->length = static_cast<uint32_t>(outside->buffer.size()); // runs past the buffer
+    outside->length = static_cast<uint32_t>(outside->buffer.size());
     bad.push_back(std::move(outside));
+    auto pastBuffer = rxPacket(kDst, 8);
+    pastBuffer->offset = static_cast<uint32_t>(pastBuffer->buffer.size() + 1);
+    bad.push_back(std::move(pastBuffer));
+    auto null = rxPacket(kDst, 8);
+    null->nullBuffer = true;
+    bad.push_back(std::move(null));
+    auto wide = rxPacket(kDst, 8, awdl::kMaxHeadroom - 15); // + 16 = 0x100
+    bad.push_back(std::move(wide));
     for (auto &p : bad) {
         Mock m;
         Datapath d(m.env());
         const Bytes before = p->buffer;
         const uint32_t offset = p->offset;
+        const uint32_t length = p->length;
         CHECK(d.receive(p.get(), 0, 0) == RxOutcome::Malformed);
         CHECK(m.count(Kind::Input) == 0 && m.count(Kind::Stage) == 0);
         CHECK(m.count(Kind::Free, p.get()) == 1);
-        CHECK(p->buffer == before && p->offset == offset);
+        CHECK(p->buffer == before && p->offset == offset && p->length == length);
         CHECK(d.counters().rxMalformed == 1);
     }
     // Apple doesn't compare the SNAP byte at +0x15; neither do we.
@@ -369,6 +406,7 @@ static void testRxResults()
         auto p = rxPacket(kDst, 8);
         CHECK(d.receive(p.get(), 0, 0) == RxOutcome::Dropped);
         CHECK(m.count(Kind::Free, p.get()) == 1);
+        CHECK(d.heldOutstanding() == 0);
     }
     // 1 with the held byte set: neither delivered nor freed.
     {
@@ -380,7 +418,7 @@ static void testRxResults()
         CHECK(m.count(Kind::Input) == 1 && m.count(Kind::Free) == 0 && m.count(Kind::Stage) == 0);
         d.endReceive();
         CHECK(m.count(Kind::Flush) == 0);
-        CHECK(d.counters().rxHeld == 1);
+        CHECK(d.counters().rxHeld == 1 && d.heldOutstanding() == 1);
     }
     // 1 with the held byte clear: staged once, no second inputPacket, one flush per drain.
     {
@@ -397,21 +435,17 @@ static void testRxResults()
         CHECK(m.events.back().kind == Kind::Flush);
         CHECK(d.counters().rxDelivered == 2);
     }
-    // 1 but our queue is gone or refuses: freed, never leaked.
+    // 1 but our queue refuses (stopping): freed, never leaked, no flush.
     {
         Mock m;
+        m.queueAccepts = false;
         Datapath d(m.env());
-        d.detachQueue();
-        auto p = rxPacket(kDst, 8);
-        CHECK(d.receive(p.get(), 0, 0) == RxOutcome::QueueGone);
-        CHECK(m.count(Kind::Free, p.get()) == 1 && m.count(Kind::Stage) == 0);
-        Mock m2;
-        m2.queueAccepts = false;
-        Datapath d2(m2.env());
         auto q = rxPacket(kDst, 8);
-        CHECK(d2.receive(q.get(), 0, 0) == RxOutcome::QueueGone);
-        CHECK(m2.count(Kind::Free, q.get()) == 1);
-        CHECK(d2.counters().rxQueueGone == 1);
+        CHECK(d.receive(q.get(), 0, 0) == RxOutcome::QueueGone);
+        CHECK(m.count(Kind::Free, q.get()) == 1 && m.count(Kind::Stage) == 0);
+        d.endReceive();
+        CHECK(m.count(Kind::Flush) == 0);
+        CHECK(d.counters().rxQueueGone == 1);
     }
 }
 
@@ -476,28 +510,43 @@ static void testTxHeader()
     CHECK(seqOf(0) == 0x0000);
     CHECK(seqOf(3) == 0x3001);
 
-    // The largest frame whose 802.3 length still fits.
+    // The largest frame whose 802.3 length still fits, and the largest headroom Skywalk holds.
     Mock m3;
     Datapath d3(m3.env());
     auto big = txPacket(kDst, 0xfffd - awdl::kEthernetHeader);
     CHECK(d3.transmit(big.get(), 1) == TxOutcome::Submitted);
     CHECK(big->buffer[big->offset + 12] == 0xff && big->buffer[big->offset + 13] == 0xff);
+    auto edge = txPacket(kDst, 4, awdl::kMaxHeadroom);
+    CHECK(d3.transmit(edge.get(), 1) == TxOutcome::Submitted);
+    CHECK(edge->offset == awdl::kMaxHeadroom - 16);
 }
 
 static void testTxGatesAndMulticast()
 {
-    for (int gate = 0; gate < 2; ++gate) {
+    // Each of Apple's three gates (0x340b, 0x3424, 0x3440): a failure frees the frame and counts it (0x3d19).
+    for (int gate = 0; gate < 3; ++gate) {
         Mock m;
-        (gate ? m.ready : m.enabled) = false;
+        if (gate == 0)
+            m.enabled = false;
+        else if (gate == 1)
+            m.interfaceIdValue = awdl::kNoInterfaceId;
+        else
+            m.ready = false;
         Datapath d(m.env());
         auto p = txPacket(kDst, 4);
         const Bytes before = p->buffer;
-        CHECK(d.transmit(p.get(), 0) == TxOutcome::Requeue);
-        CHECK(m.events.empty());
+        CHECK(d.transmit(p.get(), 0) == TxOutcome::NotReady);
+        CHECK(m.events.size() == 1 && m.count(Kind::Free, p.get()) == 1);
         CHECK(p->buffer == before && p->offset == 32 && p->length == 18);
-        CHECK(p->scratch.bytes[0] == 0x5a); // not even zeroed
-        CHECK(d.counters().txRequeued == 1);
+        CHECK(d.counters().txNotReady == 1);
     }
+    // Interface id 0 is a valid id.
+    Mock m0;
+    m0.interfaceIdValue = 0;
+    Datapath d0(m0.env());
+    auto p0 = txPacket(kDst, 4);
+    CHECK(d0.transmit(p0.get(), 0) == TxOutcome::Submitted);
+
     // Group-addressed first pass: stashed, no hook, no header (it comes back marked).
     for (const uint8_t *dst : {kGroup, kBroadcast}) {
         Mock m;
@@ -525,27 +574,37 @@ static void testTxRefusals()
         size_t payload;
         uint8_t ac;
         int lengthDelta;
+        bool nullBuffer;
+        bool offsetPastBuffer;
     };
     const Case cases[] = {
-        {15, 4, 0, 0},                                              // no room for 16 bytes of header
-        {32, 0, 0, -1},                                             // shorter than an Ethernet header
-        {32, 4, awdl::kAcCount, 0},                                 // not an AC
-        {32, 0xfffe - awdl::kEthernetHeader, 0, 0},                 // 802.3 length would overflow
-        {32, 4, 0, 1000},                                           // runs past the buffer
+        {15, 4, 0, 0, false, false},                              // no room for 16 bytes of header
+        {awdl::kMaxHeadroom + 1, 4, 0, 0, false, false},          // an offset Skywalk's headroom can't hold
+        {32, 0, 0, -1, false, false},                             // shorter than an Ethernet header
+        {32, 4, awdl::kAcCount, 0, false, false},                 // not an AC
+        {32, 0xfffe - awdl::kEthernetHeader, 0, 0, false, false}, // 802.3 length would overflow
+        {32, 4, 0, 1000, false, false},                           // runs past the buffer
+        {32, 4, 0, 0, true, false},                               // no buffer
+        {32, 4, 0, 0, false, true},                               // offset past the buffer
     };
     for (const Case &c : cases) {
         Mock m;
         Datapath d(m.env());
         auto p = txPacket(kDst, c.payload, c.headroom);
         p->length = static_cast<uint32_t>(static_cast<int>(p->length) + c.lengthDelta);
+        p->nullBuffer = c.nullBuffer;
+        if (c.offsetPastBuffer)
+            p->offset = static_cast<uint32_t>(p->buffer.size() + 1);
         const Bytes before = p->buffer;
+        const awdl::Scratch scratch = p->scratch;
         CHECK(d.transmit(p.get(), c.ac) == TxOutcome::Malformed);
-        CHECK(m.count(Kind::TxReq) == 0 && m.count(Kind::Submit) == 0);
+        CHECK(m.count(Kind::TxReq) == 0 && m.count(Kind::Submit) == 0 && m.count(Kind::Stash) == 0);
         CHECK(m.count(Kind::Free, p.get()) == 1);
         CHECK(p->buffer == before);
+        CHECK(std::memcmp(scratch.bytes, p->scratch.bytes, sizeof(scratch.bytes)) == 0); // cleared only after checks
         CHECK(d.counters().txMalformed == 1);
     }
-    // The ring refuses after the hook ran: freed once.
+    // The ring refuses after the hook ran (teardown): freed once.
     Mock m;
     m.ringAccepts = false;
     Datapath d(m.env());
@@ -581,13 +640,24 @@ static void testCompletion()
     const Event &eb = m.events[1];
     CHECK(eb.ac == 3 && eb.status == 5 && eb.flag && !eb.extended);
     CHECK(d.counters().txCompleted == 2 && d.counters().txCompletionRequeued == 1);
+
+    // No buffer, or an AC that isn't one: no hook, counted.
+    m.events.clear();
+    c->nullBuffer = true;
+    d.complete({c.get(), 0, 512, 2, false, false});
+    d.complete({a.get(), 0, 512, awdl::kAcCount, false, false});
+    CHECK(m.events.empty());
+    CHECK(d.counters().txCompletionMalformed == 2 && d.counters().txCompleted == 2);
 }
 
-// Who got each packet: stage and free together must be exactly one per held packet.
-static void checkLedger(const Mock &m, const std::vector<std::unique_ptr<Packet>> &held)
+// Who got each packet: stage and free together must be exactly one per held packet, and the counters agree.
+static void checkLedger(const Mock &m, const Datapath &d, const std::vector<std::unique_ptr<Packet>> &held)
 {
     for (const auto &p : held)
         CHECK(m.count(Kind::Stage, p.get()) + m.count(Kind::Free, p.get()) == 1);
+    const awdl::Counters c = d.counters();
+    CHECK(c.rxHeld == c.heldDelivered + c.heldFreed);
+    CHECK(d.heldOutstanding() == 0);
 }
 
 static std::vector<std::unique_ptr<Packet>> holdFrames(Mock &m, Datapath &d, size_t n)
@@ -600,7 +670,16 @@ static std::vector<std::unique_ptr<Packet>> holdFrames(Mock &m, Datapath &d, siz
         CHECK(d.receive(held.back().get(), 0, 0) == RxOutcome::Held);
     }
     m.inputHolds = false;
+    CHECK(d.heldOutstanding() == n);
     return held;
+}
+
+static std::vector<Packet *> pointers(const std::vector<std::unique_ptr<Packet>> &held)
+{
+    std::vector<Packet *> array;
+    for (const auto &p : held)
+        array.push_back(p.get());
+    return array;
 }
 
 static void testHeldFrames()
@@ -619,7 +698,7 @@ static void testHeldFrames()
         CHECK(m.count(Kind::Stage) == awdl::kFamilyPendingBatch && m.count(Kind::Free) == 0);
         CHECK(m.count(Kind::Flush) == 1 && m.events.back().kind == Kind::Flush);
         CHECK(m.count(Kind::Input) == 0); // never a second inputPacket
-        checkLedger(m, held);
+        checkLedger(m, d, held);
         // More traffic after the batch touches nothing of the old array.
         auto p = rxPacket(kDst, 8);
         d.receive(p.get(), 0, 0);
@@ -627,22 +706,31 @@ static void testHeldFrames()
         d.sendPendingPacketsToStack(nullptr, 0);
         CHECK(d.counters().heldDelivered == awdl::kFamilyPendingBatch);
     }
+    // A batch larger than the Family's 0x40 is handled whole, not cut off.
+    {
+        Mock m;
+        Datapath d(m.env());
+        auto held = holdFrames(m, d, awdl::kFamilyPendingBatch + 5);
+        m.events.clear();
+        auto array = pointers(held);
+        d.sendPendingPacketsToStack(array.data(), static_cast<uint32_t>(array.size()));
+        CHECK(m.count(Kind::Stage) == array.size() && m.count(Kind::Flush) == 1);
+        checkLedger(m, d, held);
+    }
     // 487: each freed once, nothing staged.
     {
         Mock m;
         Datapath d(m.env());
         auto held = holdFrames(m, d, 5);
         m.events.clear();
-        std::vector<Packet *> array;
-        for (auto &p : held)
-            array.push_back(p.get());
+        auto array = pointers(held);
         array.insert(array.begin() + 2, nullptr); // a hole is skipped
         d.freePendingPackets(array.data(), static_cast<uint32_t>(array.size()));
         CHECK(m.count(Kind::Free) == 5 && m.count(Kind::Stage) == 0 && m.count(Kind::Flush) == 0);
-        checkLedger(m, held);
+        checkLedger(m, d, held);
         CHECK(d.counters().heldFreed == 5);
     }
-    // Some come back through 486, the rest through 487: never both, never leaked.
+    // Some come back through 486, the rest through 487 (each once, as the Family returns them).
     {
         Mock m;
         Datapath d(m.env());
@@ -650,22 +738,21 @@ static void testHeldFrames()
         Packet *first[] = {held[0].get(), held[2].get(), held[4].get()};
         Packet *second[] = {held[1].get(), held[3].get(), held[5].get()};
         d.sendPendingPacketsToStack(first, 3);
+        CHECK(d.heldOutstanding() == 3);
         d.freePendingPackets(second, 3);
-        checkLedger(m, held);
+        checkLedger(m, d, held);
     }
     // 486 after our queue is gone frees instead of leaking.
     {
         Mock m;
         Datapath d(m.env());
         auto held = holdFrames(m, d, 4);
-        d.detachQueue();
+        m.queueAccepts = false; // the kernel side's queue after detach
         m.events.clear();
-        std::vector<Packet *> array;
-        for (auto &p : held)
-            array.push_back(p.get());
+        auto array = pointers(held);
         d.sendPendingPacketsToStack(array.data(), 4);
         CHECK(m.count(Kind::Free) == 4 && m.count(Kind::Stage) == 0 && m.count(Kind::Flush) == 0);
-        checkLedger(m, held);
+        checkLedger(m, d, held);
         CHECK(d.counters().heldFreed == 4 && d.counters().heldDelivered == 0);
     }
     // The queue stops in the middle of a batch: the rest is freed.
@@ -675,12 +762,10 @@ static void testHeldFrames()
         auto held = holdFrames(m, d, 4);
         m.events.clear();
         m.queueRefuseAfter = 2;
-        std::vector<Packet *> array;
-        for (auto &p : held)
-            array.push_back(p.get());
+        auto array = pointers(held);
         d.sendPendingPacketsToStack(array.data(), 4);
         CHECK(m.count(Kind::Stage) == 2 && m.count(Kind::Free) == 2 && m.count(Kind::Flush) == 1);
-        checkLedger(m, held);
+        checkLedger(m, d, held);
     }
 }
 
@@ -707,21 +792,22 @@ static void testPreconditions()
         d.complete({t.get(), 0, 64, 0, false, false});
         CHECK(m.count(Kind::Input) == 0 && m.count(Kind::TxReq) == 0 && m.count(Kind::TxCompletion) == 0);
         CHECK(m.count(Kind::Stash) == 0 && m.count(Kind::Submit) == 0 && m.count(Kind::Stage) == 0);
-        const awdl::Counters &c = d.counters();
+        const awdl::Counters c = d.counters();
         CHECK(c.rxNotRoutable == 1 && c.txNotRoutable == 2 && c.txCompletionNotRoutable == 1);
         auto h = rxPacket(kDst, 8);
         Packet *array[] = {h.get()};
         d.sendPendingPacketsToStack(array, 1);
         CHECK(m.count(Kind::Stage, h.get()) == 1);
     }
-    // The gates come first: a disabled interface requeues even without a peer manager.
+    // The gates come first: a disabled interface without a peer manager is NotReady, freed once.
     Mock m;
     m.enabled = false;
     m.peerManager = false;
     Datapath d(m.env());
     auto t = txPacket(kDst, 4);
-    CHECK(d.transmit(t.get(), 0) == TxOutcome::Requeue);
-    CHECK(m.events.empty());
+    CHECK(d.transmit(t.get(), 0) == TxOutcome::NotReady);
+    CHECK(m.events.size() == 1 && m.count(Kind::Free, t.get()) == 1);
+    CHECK(d.counters().txNotReady == 1 && d.counters().txNotRoutable == 0);
 }
 
 int main()

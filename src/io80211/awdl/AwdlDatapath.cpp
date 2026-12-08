@@ -21,6 +21,7 @@ constexpr size_t kSequenceAt = 24;
 constexpr size_t kPadAt = 26;
 constexpr size_t kEtherTypeAt = 28;
 constexpr uint32_t kMax8023Length = 0xffff;
+constexpr uint32_t kShift = static_cast<uint32_t>(kEncapsulation);
 
 static_assert(kEtherTypeAt + 2 == kMinRxFrame, "the smallest frame ends with its EtherType");
 static_assert(kEtherTypeAt - kEncapsulation == kAddresses, "the EtherType stays in place");
@@ -39,21 +40,54 @@ void clear(Scratch *scratch)
         b = 0;
 }
 
+uint64_t load(const uint64_t *counter) { return __atomic_load_n(counter, __ATOMIC_RELAXED); }
+
 } // namespace
 
 Datapath::Datapath(const Environment &environment) : env_(environment), counters_(), sequence_(), staged_(false) {}
-
-void Datapath::detachQueue() { env_.queue = nullptr; }
 
 bool Datapath::routable()
 {
     return env_.facts->hasPeerManager() && env_.facts->role() == kAwdlRole;
 }
 
+void Datapath::bump(uint64_t *counter) { __atomic_fetch_add(counter, 1, __ATOMIC_RELAXED); }
+
 void Datapath::drop(Packet *packet, uint64_t *counter)
 {
-    ++*counter;
+    bump(counter);
     env_.freePath->free(packet);
+}
+
+Counters Datapath::counters() const
+{
+    Counters c;
+    c.rxDelivered = load(&counters_.rxDelivered);
+    c.rxHeld = load(&counters_.rxHeld);
+    c.rxDropped = load(&counters_.rxDropped);
+    c.rxMalformed = load(&counters_.rxMalformed);
+    c.rxNotRoutable = load(&counters_.rxNotRoutable);
+    c.rxQueueGone = load(&counters_.rxQueueGone);
+    c.rxTidOutOfRange = load(&counters_.rxTidOutOfRange);
+    c.txSubmitted = load(&counters_.txSubmitted);
+    c.txNotReady = load(&counters_.txNotReady);
+    c.txStashed = load(&counters_.txStashed);
+    c.txMalformed = load(&counters_.txMalformed);
+    c.txNotRoutable = load(&counters_.txNotRoutable);
+    c.txRingRefused = load(&counters_.txRingRefused);
+    c.txCompleted = load(&counters_.txCompleted);
+    c.txCompletionRequeued = load(&counters_.txCompletionRequeued);
+    c.txCompletionNotRoutable = load(&counters_.txCompletionNotRoutable);
+    c.txCompletionMalformed = load(&counters_.txCompletionMalformed);
+    c.heldDelivered = load(&counters_.heldDelivered);
+    c.heldFreed = load(&counters_.heldFreed);
+    return c;
+}
+
+uint64_t Datapath::heldOutstanding() const
+{
+    const Counters c = counters();
+    return c.rxHeld - c.heldDelivered - c.heldFreed;
 }
 
 void Datapath::postRxBuffer(Packet *packet) { clear(env_.packets->scratch(packet)); }
@@ -68,7 +102,9 @@ RxOutcome Datapath::receive(Packet *packet, uint8_t tid, uint32_t rxTimeMicrosec
     uint8_t *base = access.buffer(packet);
     const uint32_t offset = access.dataOffset(packet);
     const uint32_t length = access.dataLength(packet);
-    bool wellFormed = base && length >= kMinRxFrame && fits(offset, length, access.bufferSize(packet));
+    // The stripped frame's offset must fit Skywalk's 8-bit headroom.
+    bool wellFormed = base && length >= kMinRxFrame && offset + kShift <= kMaxHeadroom &&
+                      fits(offset, length, access.bufferSize(packet));
     for (size_t i = 0; wellFormed && i < kSnapChecked; ++i)
         wellFormed = base[offset + kSnapAt + i] == kSnap[i];
     if (!wellFormed) {
@@ -81,13 +117,13 @@ RxOutcome Datapath::receive(Packet *packet, uint8_t tid, uint32_t rxTimeMicrosec
     uint8_t *frame = base + offset;
     for (size_t i = kAddresses; i-- > 0;)
         frame[kEncapsulation + i] = frame[i];
-    const uint32_t newOffset = offset + static_cast<uint32_t>(kEncapsulation);
-    access.setData(packet, newOffset, length - static_cast<uint32_t>(kEncapsulation));
+    const uint32_t newOffset = offset + kShift;
+    access.setData(packet, static_cast<uint8_t>(newOffset), length - kShift);
 
     // The scratch was zeroed at postRxBuffer(); write the two fields the Family reads on awdl0.
     Scratch *info = access.scratch(packet);
     if (tid > kMaxTid) {
-        ++counters_.rxTidOutOfRange;
+        bump(&counters_.rxTidOutOfRange);
         tid = 0;
     }
     info->bytes[kRxTidOffset] = tid;
@@ -101,30 +137,32 @@ RxOutcome Datapath::receive(Packet *packet, uint8_t tid, uint32_t rxTimeMicrosec
         return RxOutcome::Dropped;
     }
     if (held) {
-        ++counters_.rxHeld;
+        bump(&counters_.rxHeld);
         return RxOutcome::Held;
     }
-    if (!env_.queue || !env_.queue->stage(packet)) {
+    if (!env_.queue->stage(packet)) {
         drop(packet, &counters_.rxQueueGone);
         return RxOutcome::QueueGone;
     }
     staged_ = true;
-    ++counters_.rxDelivered;
+    bump(&counters_.rxDelivered);
     return RxOutcome::Delivered;
 }
 
 void Datapath::endReceive()
 {
-    if (staged_ && env_.queue)
+    if (staged_)
         env_.queue->flush();
     staged_ = false;
 }
 
 TxOutcome Datapath::transmit(Packet *packet, uint8_t ac)
 {
-    if (!env_.facts->interfaceEnabled() || !env_.facts->chipReady()) {
-        ++counters_.txRequeued;
-        return TxOutcome::Requeue;
+    // Apple's gates; a failure frees the packet and counts it (bus kext 0x36ba -> 0x3d19).
+    InterfaceFacts &facts = *env_.facts;
+    if (!facts.interfaceEnabled() || facts.interfaceId() == kNoInterfaceId || !facts.chipReady()) {
+        drop(packet, &counters_.txNotReady);
+        return TxOutcome::NotReady;
     }
     if (!routable()) {
         drop(packet, &counters_.txNotRoutable);
@@ -134,23 +172,27 @@ TxOutcome Datapath::transmit(Packet *packet, uint8_t ac)
     uint8_t *base = access.buffer(packet);
     const uint32_t offset = access.dataOffset(packet);
     const uint32_t length = access.dataLength(packet);
-    if (!base || ac >= kAcCount || length < kEthernetHeader || offset < kEncapsulation ||
+    if (!base || ac >= kAcCount || length < kEthernetHeader || offset < kEncapsulation || offset > kMaxHeadroom ||
         length > kMax8023Length - 2 || !fits(offset, length, access.bufferSize(packet))) {
         drop(packet, &counters_.txMalformed);
         return TxOutcome::Malformed;
     }
+
+    // Zero the scratch of every dequeued packet except a marked multicast duplicate (Apple 0x322f-0x324e).
+    Scratch *scratch = access.scratch(packet);
+    const bool marked = env_.multicast->isMarked(packet);
+    if (!marked)
+        clear(scratch);
+
     const uint8_t *ethernet = base + offset;
     const bool group = groupAddressed(ethernet);
     // TODO(O2): the first pass of a group frame goes to the stash before any header is built, so the marked
     // duplicate that comes back is encapsulated once.
-    if (group && !env_.multicast->isMarked(packet)) {
-        ++counters_.txStashed;
+    if (group && !marked) {
+        bump(&counters_.txStashed);
         env_.multicast->stash(packet);
         return TxOutcome::Stashed;
     }
-
-    Scratch *scratch = access.scratch(packet);
-    clear(scratch);
 
     uint8_t addresses[kAddresses];
     for (size_t i = 0; i < kAddresses; ++i)
@@ -176,7 +218,7 @@ TxOutcome Datapath::transmit(Packet *packet, uint8_t ac)
     header[kPadAt + 1] = 0;
     header[kEtherTypeAt] = etherType[0];
     header[kEtherTypeAt + 1] = etherType[1];
-    access.setData(packet, offset - static_cast<uint32_t>(kEncapsulation), length + static_cast<uint32_t>(kEncapsulation));
+    access.setData(packet, static_cast<uint8_t>(offset - kShift), length + kShift);
 
     // The Family may tap the packet here, so it is already in its on-air form (ADR-0003 §5.3).
     env_.hooks->logSkywalkTxReqPacket(packet, scratch, header, ac, !group);
@@ -184,27 +226,32 @@ TxOutcome Datapath::transmit(Packet *packet, uint8_t ac)
         drop(packet, &counters_.txRingRefused);
         return TxOutcome::RingRefused;
     }
-    ++counters_.txSubmitted;
+    bump(&counters_.txSubmitted);
     return TxOutcome::Submitted;
 }
 
 void Datapath::complete(const TxCompletion &completion)
 {
     if (completion.requeued) {
-        ++counters_.txCompletionRequeued;
+        bump(&counters_.txCompletionRequeued);
         return;
     }
     if (!routable()) {
-        ++counters_.txCompletionNotRoutable;
+        bump(&counters_.txCompletionNotRoutable);
         return;
     }
     PacketAccess &access = *env_.packets;
     Packet *packet = completion.packet;
+    uint8_t *base = access.buffer(packet);
+    if (!base || completion.ac >= kAcCount) {
+        bump(&counters_.txCompletionMalformed);
+        return;
+    }
     // The frame as sent: virtual address + headroom, the dst MAC first.
-    uint8_t *frame = access.buffer(packet) + access.dataOffset(packet);
+    uint8_t *frame = base + access.dataOffset(packet);
     env_.hooks->logTxCompletionPacket(packet, access.scratch(packet), frame, completion.ac, completion.status,
                                       completion.queueCapacity, completion.linkMulticast, false);
-    ++counters_.txCompleted;
+    bump(&counters_.txCompleted);
 }
 
 void Datapath::sendPendingPacketsToStack(Packet *const *packets, uint32_t count)
@@ -214,14 +261,14 @@ void Datapath::sendPendingPacketsToStack(Packet *const *packets, uint32_t count)
         Packet *packet = packets[i];
         if (!packet)
             continue;
-        if (env_.queue && env_.queue->stage(packet)) {
+        if (env_.queue->stage(packet)) {
             staged = true;
-            ++counters_.heldDelivered;
+            bump(&counters_.heldDelivered);
         } else {
             drop(packet, &counters_.heldFreed);
         }
     }
-    if (staged && env_.queue)
+    if (staged)
         env_.queue->flush();
 }
 

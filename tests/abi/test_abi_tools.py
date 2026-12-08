@@ -134,7 +134,8 @@ class Table(unittest.TestCase):
                              % (re.escape(entry["type"]), slot), sym)
 
     def test_adr0003_hooks_are_verified(self):
-        """ADR-0003 section 2: the awdl0 hooks and the packet address are callable and overridable."""
+        """ADR-0003 section 2: the awdl0 hooks and the packet address have verified return types (not yet a proof that
+        each one can be called: slots 359/360/364 take apple80211_wme_ac by value, still incomplete, O8)."""
         want = {
             "__ZN23IO80211SkywalkInterface11inputPacketEP20IO80211NetworkPacketP15packet_info_tagP12ether_headerPbb":
                 "bool",
@@ -234,7 +235,8 @@ class Layout(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("xcrun"), "SKIPPED: needs the macOS SDK")
     def test_adr0003_hooks_compile(self):
-        """awdl0 can call inputPacket and override 486/487; our packet can override getVirtualAddress."""
+        """Compiled with the SDK: a call to inputPacket (the only hook compiled as a call; 359/360/364 wait on O8),
+        bodies for 486/487 and getVirtualAddress, and a wrong return type refused."""
         self.assertTrue(self.compiles(
             "bool f(IO80211VirtualInterface *i, IO80211NetworkPacket *p, packet_info_tag *t, ether_header *e) "
             "{ bool held = false; return i->inputPacket(p, t, e, &held, false); }"))
