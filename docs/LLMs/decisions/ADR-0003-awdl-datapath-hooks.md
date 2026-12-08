@@ -23,93 +23,134 @@ moves and the DFS case are out of scope (ADR-0001 component 6, R-AWDL-HOME).
   `IO80211AWDLProtocol` derives from `IO80211VirtualInterface` (abi/25G241.json).
 - It **doesn't override** slots 359 `logTxPacket`, 360 `logTxCompletionPacket`, 362 `inputPacket` or 364
   `logSkywalkTxReqPacket`, so the calls run the Family's code, as with Apple's `AppleBCMWLANProximityInterface` [V].
-- It **does override** slots 486 `sendPendingPacketsToStack` and 487 `freePendingPackets`. When `inputPacket` sets `out`,
-  the Family holds the frame and later hands it back through one of these two. The `IO80211VirtualInterface` defaults
-  only log a line, and Apple's ProximityInterface overrides both [V] (RE-W6b §4.3). Our 486 delivers the frames to our
-  RX completion queue; our 487 frees them.
+- It **does override** slots 486 `sendPendingPacketsToStack` and 487 `freePendingPackets` (held RX frames, §4 and §7). The
+  `IO80211VirtualInterface` defaults only log a line, and Apple's ProximityInterface overrides both [V] (RE-W6b §4.3).
 - It registers with `IOSkywalkEthernetInterface::registerEthernetInterface` and our own queue classes and pool, as Apple
   does [V]. Nothing in the Family creates queues or registers callbacks for them [V].
+- Preconditions for any counting [V]:
+  - The interface has its peer manager. Without one, `inputPacket` returns 1 and counts nothing (0x1b0d2c), and both TX
+    hooks return at once (0x1af1ac, 0x1b1038).
+  - Its role (interface ivars +0x58) is 6, the AWDL role.
+  - The host tests assert both.
 - `updateInterfaceDataStats` (slot 453) is not called. Apple's x86 kexts don't use it [V].
 
 ### 2. Callable signatures (ABI)
 
-Our generated `Family.hpp` returns `RZWUnverified` for any method without a verified return type, and
-`abi/returns.json` has none yet. Before any call is written, the four hooks get entries there, each with the Family
-function's return evidence and an Apple call site with its receiver class (RE-W6b §5):
+Our generated `Family.hpp` returns `RZWUnverified` for any method without a verified return type. `gen_headers.py` also
+refuses an override body for such a method, so this covers both the methods we call and the ones we override.
+`abi/returns.json` has no entries for these methods yet. Before any code, each gets an entry with the Family function's
+return evidence and an Apple site with its receiver class:
 
-| Slot | Method | Return | Family body; Apple call site |
+| Slot | Method | Return | Evidence |
 |---|---|---|---|
 | 362 | `inputPacket(IO80211NetworkPacket*, packet_info_tag*, ether_header*, bool*, bool)` | `bool` (%al) | returns `skywalkInputPacket`'s result; bus kext 0xb65c tests %al at 0xb662 |
 | 364 | `logSkywalkTxReqPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, uint8_t*, apple80211_wme_ac, bool)` | `void` | plain return or tail jump; bus kext 0x43b7, %rax unused |
 | 359 | `logTxPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, apple80211_wme_ac, bool)` | `void` | tail jump to `skywalkLogTxPacket`; bus kext 0x447d |
 | 360 | `logTxCompletionPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, uint8_t*, apple80211_wme_ac, int, uint32_t, bool, bool)` | `void` | returns without setting %rax; bus kext 0x5f04, %rax overwritten at 0x5f0f |
-| 486 / 487 | `sendPendingPacketsToStack` / `freePendingPackets(IO80211NetworkPacket**, uint32_t)` | to verify | we implement them; the Family's caller decides the return type |
+| 486 | `sendPendingPacketsToStack(IO80211NetworkPacket**, uint32_t)` | `void` | Family callers `pppDone` 0x3cc77 discard %rax; default tail-jumps to IOLog (0x1b1e82); Apple's override sets no %eax (CoreMac 0x1717d7) |
+| 487 | `freePendingPackets(IO80211NetworkPacket**, uint32_t)` | `void` | callers `flushPacketsWaitingForPPP` 0x3cf87 and `ageoutPacketsWaitingForPPP` 0x27984 discard %rax; default 0x1b1ea2; Apple 0x17186e |
+| packet +0x1f0 | `IO80211NetworkPacket::getVirtualAddress()` | pointer | base returns 0 (0x1cdf30); the result is used as a 64-bit address (0x1b0ff3) |
 
-All rows are [V] in RE-W6b §5 except 486/487. `IO80211NetworkPacket` isn't in `abi/25G241.json` yet. It gets added
-(class, size 0x78, slots, including `getVirtualAddress` at +0x1f0) so our packet class's layout is checked like the
-others.
-`tools/abi/gen_headers.py` regenerates the header; `make layout` and `make symbols` must stay green.
+All rows are [V] (RE-W6b §5 and the Fable review of PR #27). `IO80211NetworkPacket` gets added to `abi/25G241.json`
+(class, size 0x78, slots) so our packet class's layout is checked like the others. `make symbols` gains its C2, D2 and
+`gMetaClass` and `IO80211VirtualInterface::stashMulticastPacketPair`. `tools/abi/gen_headers.py` regenerates the
+header, and `make layout` and `make symbols` must stay green.
 
 ### 3. Packets and per-packet scratch
 
 - **Packet class:** `RyzentoshAWDLPacket : IO80211NetworkPacket`.
-  - It overrides `getVirtualAddress()` (+0x1f0) to return the buffer base. The `IO80211NetworkPacket` base returns 0,
-    and `logTxPacket` adds headroom to the result and dereferences it without a null check. A plain
-    `IOSkywalkNetworkPacket` has no such slot (its vtable ends at +0x1e0) [V].
+  - It overrides `getVirtualAddress()` (+0x1f0) to return the buffer base. The `IO80211NetworkPacket` base returns 0
+    [V]. Our own `eh`, `dstMac` and completion arguments are built from it. `logTxPacket` (on other interfaces) uses it
+    without a null check (0x1b0fea → `findCachedPeer`) [V]. A plain `IOSkywalkNetworkPacket` has no such slot (its
+    vtable ends at +0x1e0) [V].
   - Headroom, data offset and link-header offset stay equal, as Apple keeps them. The service class is set on RX
     packets [V].
 - **Scratch:** one area serves as `PacketSkywalkScratch` (TX), `packet_info_tag` (RX) and the Family's
   `packet_info_tx` [V].
   - The packet class owns a block of at least 0x30 bytes (we use 0x30, 8-byte aligned) and passes its address.
-  - It is zeroed at every TX dequeue and every RX post, as Apple does at 0x3238 and 0x6607.
+  - It is zeroed at every TX dequeue and every RX post, as Apple does at 0x3238 and 0x6607 [V].
   - It stays alive until TX completion, delivery, or the free through slot 487.
   - Apple puts its block in separate memory behind a pointer at packet+0x78. The Family only uses the pointer it's
     passed, so a member of our packet class is enough [I].
 - **Fields we write** (RE-W6b §1, §2):
   - RX: +0x18 TID (0–7; 8 or more logs a line per frame) and +0x14 firmware RX time in µs on the host's continuous-time
-    base (0 turns the latency histogram off).
-  - TX: +0x22 TX rate at completion (used only for the real-time-peer rate average).
-  - Everything else stays 0 on awdl0. The Family writes +0x14 and +0x26 on TX itself. The infra-only completion stats
-    aren't read for awdl0 [V].
+    base (0 turns the latency histogram off) [V].
+  - TX: nothing. Apple leaves the completion stats, +0x22 rate included, at 0 for role 6 (`txCompRingDrain` 0xc376 →
+    0xc605) [V].
+  - The Family writes +0x14 and +0x26 on TX itself [V].
 
 ### 4. RX contract (per received awdl0 data frame)
 
 In our RX completion path (the counterpart of Apple's `rxCompRingDrain`), for each awdl0 data frame:
-1. Turn the AWDL data frame (802.3 + LLC/SNAP 00:17:f2, type 08 00) into Ethernet II by moving destination and source
-   forward over the 16-byte SNAP part, as Apple does [V].
-2. Fill the scratch (§3) and zero an `out` byte.
-3. Call `inputPacket(pkt, info, eh = virtual address + data offset, &out, false)` on the frame's awdl0 interface,
-   through the vtable. Apple always passes false as the last argument; true would only enable infra-style extended
-   stats [V].
+1. At the hook, the frame is Ethernet II: the 16 bytes of LLC/SNAP and AWDL header are gone, and `eh` = virtual address
+   + data offset. That is what Apple hands the Family [V].
+   - Apple gets there by moving destination and source forward 16 bytes. A native 802.11 header is first converted
+     (0xb51d–0xb59f) [V].
+   - What the MT7922 hands up for an AWDL data frame is [U] (Open before code).
+2. Fill the scratch (§3) and pass a zeroed `out` byte. The Family zeroes `*out` itself too (0xda5ba) [V].
+3. Call `inputPacket(pkt, info, eh, &out, false)` on the frame's awdl0 interface, through the vtable. Apple always passes
+   false as the last argument; true would only enable infra-style extended stats [V].
 4. Result, as Apple does [V]:
-   - 0: drop the frame and free it.
-   - 1 with `out` bit 0 set: neither deliver nor free it. The Family holds it until the peer is discovered on both sides,
-     then returns it through slot 486 or frees it through slot 487 [V].
+   - 0: drop the frame and free it. This also happens when the Family's AWDL descriptor pool is exhausted
+     (`allocZeroAwdlPacketDescriptor` 0xb5a14), which caps the number of held frames.
+   - 1 with `out` bit 0 set: neither deliver nor free it. The Family holds it (§7).
    - 1 with `out` clear: enqueue it on our RX completion queue for that interface. That queue never calls `inputPacket`
      again for awdl0, the same as Apple's role-6 skip.
 5. A frame from an unknown peer returns 0 and isn't counted [V]. That's correct behaviour, not something to work around.
+6. Family calls on this path:
+   - Per frame, `skywalkInputPacket` calls a virtual at +0xc80 on the object at peer-manager ivars +0x520 (0xda6f2) and
+     casts the result to `IO80211InfraInterface`. [I] That object is our controller and the call is slot 400
+     `getPrimarySkywalkInterface`, so ours must be cheap and correct.
+   - With the interface-monitor flag on, `IO80211Controller::logRxLatency` (0x1f4977).
 
 ### 5. TX contract (per dequeued awdl0 frame)
 
 In our TX submission queue's dequeue for awdl0, for each frame:
-1. Zero the scratch (§3) and turn the frame into 802.3 + SNAP, as Apple does before the hook [V].
-2. Call `logSkywalkTxReqPacket(pkt, scratch, dstMac = start of the new header (virtual address + headroom), ac,
-   isUnicast)`, with `isUnicast` = destination not group-addressed [V]. Then hand the frame to the firmware ring.
-3. Group-addressed frames follow Apple's path. A first pass is duplicated and handed to
+1. Gates, as Apple's dequeue checks before any role-6 work [V]: `isInterfaceEnabled` (slot 414, 0x340b) and
+   `isChipInterfaceReady` (slot 367, 0x3440). Ours checks its own equivalents and returns the frames to the queue when
+   either is false.
+2. Zero the scratch (§3) and build the AWDL data header Apple puts on the air [V] (0x4271–0x4384), in this order:
+   - the 802.3 length (frame length + 2, big-endian);
+   - `AA AA 03 00 17 F2 08 00`;
+   - `03 04`;
+   - a sequence word whose high nibble is the frame's AC (queue ivars +0xb8, the same value passed as the AC argument)
+     over a 12-bit sequence;
+   - 0;
+   - the EtherType.
+3. Call `logSkywalkTxReqPacket(pkt, scratch, dstMac = start of the new header (virtual address + headroom), ac,
+   isUnicast)`, with `isUnicast` = destination not group-addressed [V]. With the BPF tap flag set, the Family taps the
+   packet here (`bpfTapOutputPacket(0x93, pkt)`, 0x1af1ee–0x1af204). So it must already be a valid pool packet in its
+   on-air form. Then hand the frame to the firmware ring.
+4. Group-addressed frames follow Apple's path. A first pass is duplicated and handed to
    `IO80211VirtualInterface::stashMulticastPacketPair` without a hook call; a marked frame gets the hook with
-   `isUnicast` = 0 [V]. TODO: trace the marking (scratch+0x28 bit 7) before this is coded.
+   `isUnicast` = 0 [V]. The marking (scratch+0x28 bit 7) is traced before this is coded.
 
 ### 6. TX completion
 
 For each completed awdl0 frame, call `logTxCompletionPacket(pkt, scratch, frame start (virtual address + headroom), ac,
-status (0 = success), queue capacity, isLinkMulticast, false)`, as Apple does at 0x5f04 [V]. It updates per-peer TX
-stats, latency and real-time stats. It never touches the Data-mode counters; with no peer found it bumps a "no peer"
-counter [V].
+status, queue capacity, isLinkMulticast, false)`, as Apple does at 0x5f04 [V].
+- Requeued packets are skipped, as Apple skips them (0x5e4b) [V].
+- `status` 0 is success. Apple maps failures through `kWlToHostTxStatusMap`, and which values the Family tells apart is
+  [U] (Open before code).
+- Effect: per-peer TX stats, latency and real-time stats. It never touches the Data-mode counters; with no peer found it
+  bumps a "no peer" counter [V].
 
-### 7. Context and ordering
+### 7. Held frames, context and ordering
 
-TODO: which context Apple calls the hooks from (the RX ring drain and TX dequeue run on the bus kext's datapath), and
-whether the Family expects its work queue or a gate. Our datapath calls each hook once per frame and in frame order.
+- **Hold:** the Family holds a frame while the peer's PPP-done flag is clear (peer ivars +0x6de bit 0, 0x3c9c5) [V].
+  `peerDiscoveredOnBothSide` is called there, but its result isn't used. So "until the peer is discovered on both sides"
+  is [I].
+- **Release through 486:** comes from `pppDone(true)`. One route is traced: the Family's own ioctl handler
+  `setPOST_PRESENCE_DONE` → `setAwdlPostPeerPresenceDone` (0x10a9b9), with no forwarding by the driver. The other two
+  `pppDone` call sites (0x91d77, 0x947ee) are untraced.
+- **Free through 487:** comes from `flushPacketsWaitingForPPP` and `ageoutPacketsWaitingForPPP` [V].
+- **Batches:** up to 0x40 packets per call, in a Family-owned array. We don't keep the array pointer [V].
+- **Context:** on the traced routes, 486 and 487 arrive in Family contexts, not in our RX drain. Our 486 is safe against a
+  concurrent RX completion enqueue. If our RX completion queue is gone (interface stopping), our 486 frees the frames
+  instead of leaking them. Apple's override only logs in that case (CoreMac 0x1717a9).
+- **Hooks:** our datapath calls each hook once per frame and in frame order. Apple's RX drain is a ring callback
+  registered in `AppleBCMWLANPCIeSkywalk::attachDefaultRxCompRing` [V]. Whether the Family expects its work queue or a
+  gate around the hooks is [U].
 
 ## Tests
 
@@ -118,11 +159,12 @@ whether the Family expects its work queue or a gate. Our datapath calls each hoo
   - TX: one `logSkywalkTxReqPacket` per dequeued frame, with `isUnicast` matching the destination.
   - Completion: one `logTxCompletionPacket` per completed frame.
   - No `updateInterfaceDataStats`.
-- **Host, ABI:** the four verified returns and `IO80211NetworkPacket` pass `make layout`. A test asserts that
+- **Host, ABI:** the new `returns.json` entries and `IO80211NetworkPacket` pass `make layout` and `make symbols`. A test asserts that
   `RyzentoshAWDLInterface` doesn't override slots 359/360/362/364 and does override 486/487, and that
   `RyzentoshAWDLPacket` overrides `getVirtualAddress`.
 - **Host, held frames:** a frame held with `out` set is delivered once through 486 or freed once through 487, never both
-  and never leaked.
+  and never leaked. 486 after our queue is gone frees. A batch of 0x40 is handled without keeping the array.
+- **Host, preconditions:** no hook counts without a peer manager or with a role other than 6 (asserted on the mock).
 - **Device** (TESTPLAN row 12, needs a candidate under the Orchestrator's EFI lock): AirDrop of 10 photos and 1 GB each
   way. The Family's `In AW` counts track our awdl0 counters, and Data holds. The pass bar is a real Mac on the same AP.
 - **Device, first:** whether the iPhone resolves as an AWDL peer. Read IO80211 debug flag 0x0800000000000000 ("no peer was
@@ -138,10 +180,12 @@ whether the Family expects its work queue or a gate. Our datapath calls each hoo
 
 ## Open before code
 
-- The multicast marking path (§5.3).
-- The calling context (§7). Apple's RX drain is a ring callback registered in
-  `AppleBCMWLANPCIeSkywalk::attachDefaultRxCompRing` [V]. Whether the Family expects its work queue or a gate is [U].
-- The return types of slots 486/487 (§2).
-- Units of `ratespec2rate` for TX +0x22, and whether our µs RX time lands in the latency histogram's 4 s window. Neither
-  affects Data mode (RE-W6b §8).
+- What the MT7922 hands up for an AWDL data frame (802.11 or 802.3, where the AWDL header sits), so our RX path produces
+  §4.1's form (W3/W6 hardware facts).
+- The multicast marking path (§5.4).
+- The Family's expectations about context around the hooks (§7).
+- Which `logTxCompletionPacket` status values the Family tells apart (§6).
+- RX pool sizing with held frames (bounded by the Family's descriptor pool, but they pin buffers for an unbounded time),
+  and what happens to held frames at interface stop or pool teardown ([I] the Family flushes them through 487).
+- The two untraced `pppDone` call sites (§7).
 - The arm64e bus kext isn't read; the Family side is common code (RE-W6b §8).

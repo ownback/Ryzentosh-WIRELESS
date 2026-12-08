@@ -45,11 +45,11 @@ the read happens on the path Apple's awdl0 calls actually take.
 | **0x14** | **u64 (unaligned)** | **Family enqueue time, ns (absolutetime_to_nanoseconds(mach_absolute_time))** | **F: `PeerManager::skywalkLogTxPacket` 0xd8b70**, on every logTxPacket/logSkywalkTxReqPacket | `skywalkLogTxCompletionPacket` 0xd9715 (TX latency), `AWDLPeerManager::skywalkLogTxCompletionPacket` 0x94bf8 (real-time stats), `PeerMonitor::logTxPacket` 0x1f9741/0x1f982a, `incrementTxExtStats` 0x1fa8ea | **yes** | [V] |
 | 0x1c | u32 | trace id (24 bits used) in kdebug records | not written by the x86 bus kext (full sweep, §7) | `PeerMonitor::logTxPacket` 0x1f98a2 (kdebug only), `incrementTxExtStats` 0x1fac28 (kdebug) | kdebug only | [V] read, [U] writer |
 | 0x20 | u16 | firmware completion byte (zero-extended) | D: `txCompRingDrain` 0xc585 | `incrementTxExtStats` 0x1fa7fb (kdebug) | no (A) | [V] write, [U] meaning |
-| 0x22 | u16 | TX rate, `ratespec2rate(ratespec)` | D: `txCompRingDrain` 0xc57c | `AWDLPeerManager::skywalkLogTxCompletionPacket` 0x94d05 (rate average, one real-time peer only), `incrementTxExtStats` 0x1fa7e1 | only the AWDL real-time-peer average | [V] |
+| 0x22 | u16 | TX rate, `ratespec2rate(ratespec)` | D: `txCompRingDrain` 0xc57c, role 2 only; **Apple leaves 0 on role 6** unless +0x28 bit 5 (0xc376 → 0xc605; Fable review of PR #27) | `AWDLPeerManager::skywalkLogTxCompletionPacket` 0x94d05 (rate average, one real-time peer only), `incrementTxExtStats` 0x1fa7e1 | only the AWDL real-time-peer average | [V] |
 | 0x24 | u16 | packet lifetime (copied from the private +0x88) | D: `txCompRingDrain` 0xc595 | `incrementTxExtStats` 0x1fab2c/0x1fab55 | no (A) | [V] |
 | **0x26** | **u16** | **per-AC TX sequence: low 16 bits of an atomic increment of a global per-AC counter** | **F: `skywalkLogTxPacket` 0xd8b95** | `skywalkLogTxPacket` dump 0xd8d82. `AWDLPeerManager::formatOutputPacket` 0xab23a uses the low 12 bits as the AWDL seq | yes (write) | [V] |
 | 0x28 | u8 flags | bit3: "start of a measurement burst" (PeerMonitor resets its byte accumulator); bit5: completion takes the infra-style stats path; bit6: multicast dup in flight; bit7: multicast frame already stashed/duplicated | D: bit7 `dequeuePackets` 0x4066/0x4094/0x4225; bit6 `dupAndTransmitMcastPacket` 0x2b56, cleared 0x40ab; bit5 0x4488, cleared by `txCompRingDrain` 0xc330; byte cleared by `freeMulticastPacket` 0x2c1c | bit3: `PeerMonitor::logTxPacket` 0x1f9736 | bit3 read on awdl0; Apple never sets it | [V] (bit3 writer: none in the x86 bus kext) |
-| 0x29 | u8 | high nibble of the AWDL seq field (interface id) | not written on TX by the x86 bus kext (it builds the seq from the queue's interface id directly, 0x4340–0x4358) | `AWDLPeerManager::formatOutputPacket` 0xab243 | no (formatOutputPacket isn't on the hook path) | [V] read, [I] meaning |
+| 0x29 | u8 | high nibble of the AWDL seq field (the AC; corrected after the Fable review of PR #27) | not written on TX by the x86 bus kext (it builds the seq from the queue's ivars +0xb8 directly, the same value it passes as the AC argument at 0x439c/0x4468, 0x4340–0x4358) | `AWDLPeerManager::formatOutputPacket` 0xab243 | no (formatOutputPacket isn't on the hook path) | [V] read, [I] meaning |
 | 0x2a | u8 | firmware completion byte | D: `txCompRingDrain` 0xc565 | `incrementTxExtStats` 0x1fa7ee (kdebug) | no (A) | [V] write, [U] meaning |
 | 0x2b | u8 | split TX status class (0, 1/3 from bit tests, 4 = status 0xa) | D: `txCompRingDrain` 0xc5e6/0xc5f3/0xc815 | `incrementTxExtStats` 0x1fab1c, `skywalkLogTxCompletionPacket` 0xd9817 (passed to `incrementTxStatus`) | no (A, B) | [V] |
 | 0x2c | u8 | split TX status sub-class (0/1/2) | D: `txCompRingDrain` 0xc819/0xc82a/0xc834 | `incrementTxExtStats` 0x1fab24, `PeerMonitor::incrementTxStatus` 0x1f9244 | no (A, B) | [V] |
@@ -138,7 +138,7 @@ field Apple doesn't write is 0.
 - [V] The firmware hands an AWDL data frame as 802.3 + LLC/SNAP: dst(6), src(6), len(2), `AA AA 03 00 17 F2 08 00`,
   then 2 bytes (Apple's encapsulation writes `03 04` there), a seq u16, a zero u16 and the original EtherType. The
   frame must be at least 0x1c bytes (0xb1a8).
-- [V] Apple checks the SNAP bytes (0xb20f–0xb238), copies dst+src forward by 16 bytes (0xb243–0xb251) and adds 16 to
+- [V] Apple checks seven SNAP bytes (0xb20f–0xb238; the trailing `00` at +0x15 isn't compared there), copies dst+src forward by 16 bytes (0xb243–0xb251) and adds 16 to
   headroom and data offset, subtracting 16 from the length (0xb256–0xb276). It then sets data offset, data length and
   link-header offset (0xb603, 0xb613, 0xb61f).
 - [V] Result: **at the Skywalk boundary an awdl0 RX frame is plain Ethernet II** (dst, src, EtherType). `eh` =
@@ -192,7 +192,7 @@ Family effect for awdl0 (`IO80211AWDLPeerManager` slot +0x138 = `AWDLPeerManager
 
 - [V] On awdl0, `dequeuePackets` rewrites the Ethernet II frame into the same 802.3+SNAP AWDL form **before** calling
   `logSkywalkTxReqPacket`. It lowers headroom by 16 (0x4271), rebuilds the header (0x42dd–0x4358: dst, src, BE length,
-  SNAP `AA AA 03 00 17 F2 08 00`, `03 04`, seq = (interface id << 12) | per-flow-queue seq, 0, EtherType), and sets data
+  SNAP `AA AA 03 00 17 F2 08 00`, `03 04`, seq = (AC << 12) | per-flow-queue seq, the AC from queue ivars +0xb8, 0, EtherType), and sets data
   offset, length and link-header offset (0x4368–0x4384).
 - [V] The `dstMac` argument is `getVirtualAddress() + new headroom` (0x428a–0x428d, 0x43ac): the start of that header.
   The Family treats it as an `ether_header*` (`preQueuePacketCheckQuietMode`, 0x1af27b), so bytes 0–11 must be dst/src.
@@ -257,7 +257,7 @@ plain `IOSkywalkNetworkPacket` would crash at +0x1f0. [V]
 3. awdl0 RX:
    - Strip the 16-byte SNAP part into Ethernet II, as Apple does, before the hook.
    - Fill info+0x18 = TID (< 8) and +0x14 = µs RX time.
-   - Call `inputPacket(pkt, info, eh = VA + dataOffset, &out(=0), false)`.
+   - Call `inputPacket(pkt, info, eh = VA + dataOffset, &out(=0; the Family also zeroes `*out` itself at 0xda5ba, and Apple passes a null `out` on the role-10 path, 0xb319), false)`.
    - On a true return with `out` clear, deliver the frame. With `out` set, the Family holds it. On false, drop it. [V]
 4. awdl0 TX:
    - Encapsulate to 802.3+SNAP first.
