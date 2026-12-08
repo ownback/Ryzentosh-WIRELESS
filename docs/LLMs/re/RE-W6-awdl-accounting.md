@@ -12,8 +12,10 @@ unless marked arm64e.
 
 ## 1. Answer
 
-The Family counts nothing on its own side of a Skywalk queue. The driver's datapath must call virtual hooks on the
-awdl0 interface object, once per frame:
+The Family counts nothing on its own side of a Skywalk queue. Per frame, the only route is virtual hooks on the awdl0
+interface object that the driver's datapath calls, once per frame. It is also the route Apple's x86 kexts use. A bulk
+route exists, `updateInterfaceDataStats` (slot 453) → `updateLocalCounters`, which stores to the same counters
+(0xdcb2e, 0xdca41); Apple's x86 kexts don't use it (no +0xe28 call or relocation in the bus kext).
 
 | Direction | Hook (IO80211VirtualInterface) | Slot | Counter it reaches |
 |---|---|---|---|
@@ -25,6 +27,9 @@ awdl0 interface object, once per frame:
 - [V] Nothing in IO80211Family or IOSkywalkFamily calls these hooks, on x86_64 or arm64e (§2).
 - [V] Apple's x86 bus kext AppleBCMWLANBusInterfacePCIeMac calls all four from its Skywalk datapath: its queue classes
   on TX and TX completion, its RX ring drain on RX (§6).
+- [V] On awdl0 the calls land in the Family code §4 describes. `AppleBCMWLANProximityInterface`'s vtable binds slots
+  359/360/362/364 to the `IO80211VirtualInterface` implementations (CoreMac relocations 0x23d6b0, 0x23d6b8, 0x23d6c8,
+  0x23d6d8).
 - [V] 1.1.3 never calls them (RCA-24 §2.3), so the counters stay at 0.
 - `updateInterfaceDataStats` (+0xe28) isn't needed for the counts, and no Apple code we read calls it.
 
@@ -49,7 +54,8 @@ awdl0 interface object, once per frame:
 
 Corrections to RCA-24 §2.2:
 - [V] `IO80211VirtualInterface::inputPacket` does reach the peer manager's +0x230. It loads the slot and tail-jumps
-  (`movq 0x230(%rax),%rax; jmpq *%rax`, 0x1b0d06; arm64e 0x29eb48), which a `*0x230(` search misses. That path runs only
+  (a load of the +0x230 slot followed by an indirect jump, 0x1b0d06; arm64e 0x29eb48), which a search for calls through
+  +0x230 misses. That path runs only
   for role 7 (generic peer manager). awdl0 is role 6: `createPeerManager` (0x1ad905) maps 6 → AWDL, 7 → generic,
   8/9 → NAN, 10 → NAN data.
 - [V] A TX caller was missing: `IO80211VirtualInterface::logTxPacket` (+0xb38) tail-jumps to `skywalkLogTxPacket`
@@ -115,7 +121,7 @@ Roles 6, 9 and 10 (mask 0x640 at 0x33d3) use +0xb60; the other branches use +0xb
 
 | Call site | Hook | Role / path | `isUnicast` and other arguments |
 |---|---|---|---|
-| 0x43b7 | +0xb60 | **6 (awdl0)**, via 0x3472 → 0x34e4/0x4025 → 0x4228 | **computed**: 1 when the destination's group bit is clear, else 0 (0x34a7–0x34aa, 0x4252–0x4259) |
+| 0x43b7 | +0xb60 | **6 (awdl0)**: unicast via 0x3472 → 0x34b3 → 0x4228; a group frame already marked (scratch+0x28 bit 7) via 0x4025 → 0x420b | **computed**: 1 when the destination's group bit is clear, else 0 (0x34a7–0x34aa, 0x4250–0x4259). A group frame on its first pass is duplicated and handed to `IO80211VirtualInterface::stashMulticastPacketPair` (0x45be) with no hook call |
 | 0x3f4e | +0xb60 | 9 | literal 1, also for link-multicast frames (0x3db9–0x3e0e joins this call) |
 | 0x413c | +0xb60 | 10 | literal 1 |
 | 0x339c, 0x3a51 | +0xb38 | after `isLinkMulticast()` | ac 0, `isUnicast` 0 |
@@ -130,7 +136,7 @@ RX:
 
 | Call site | Hook | Path | Return handling |
 |---|---|---|---|
-| `AppleBCMWLANPCIeSkywalk::rxCompRingDrain` 0xb65c | +0xb50 | **awdl0**: the frame's own interface (core +0x13c0 with the frame's interface id, 0xb00a–0xb017) has role 6 (0xb03f, 0xb18e). The LLC/SNAP header 00:17:f2 type 08 00 is checked (0xb20f–0xb238) and 16 bytes are stripped. The same interface is reloaded (0xb288) and the code jumps to 0xb5f1. Two other inflows use the fallback core +0x13c0 with argument 9 (0xb5c1, 0xba40; "LLW interface does not exist" when null) | `out` byte zeroed (0xb5f1, 0xb655). 0: dropped. 1 with bit 0 of `out` set: neither staged nor freed (0xb666–0xb66e → 0xb45e). Otherwise staged on the interface's RX completion queue (0xb34a–0xb44c) |
+| `AppleBCMWLANPCIeSkywalk::rxCompRingDrain` 0xb65c | +0xb50 | **awdl0**: the frame's own interface (core +0x13c0 with the frame's interface id, 0xb00a–0xb017) has role 6 (0xb03f, 0xb18e). The LLC/SNAP header 00:17:f2 type 08 00 is checked (0xb20f–0xb238) and 16 bytes are stripped. The same interface is reloaded (0xb288) and the code jumps to 0xb5f1. A role-6 frame without that header (0xb5a4) uses a fallback receiver instead, core +0x13c0 with argument 9 (0xb5c1, also reached from 0xba40; "LLW interface does not exist" when null). Not traced: a low-latency pre-branch at 0xb0ab–0xb137 (`getProximityInterfaceId`, 0xb0d6) that exits to 0xb8d3 | `out` byte zeroed (0xb5f1, 0xb655). 0: dropped. 1 with bit 0 of `out` set: neither staged nor freed (0xb666–0xb66e → 0xb45e). Otherwise staged on the interface's RX completion queue (0xb34a–0xb44c) |
 | `rxCompRingDrain` 0xb31f | +0xb50 | role 10 (NAN data), after `handleRxNanDataInterfacePacket`; receiver core +0x13c0 with argument 4 | 0: dropped |
 | `AppleBCMWLANPCIeSkywalkRxCompletionQueue::enqueuePackets` 0x7a03 | +0xb50 | roles other than 6 and 10. **Skipped for role 6** (0x79bc–0x79c4). Role 10 calls +0xb58 (slot 363, `forwardInfraRelayPackets`) at 0x79b1 instead | ignored; the packet is staged anyway |
 

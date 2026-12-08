@@ -80,8 +80,8 @@ channels, and `AirportMtkAwdlInterface.cpp:3586` refuses the whole sequence if a
     feeds the interface monitor (`recordInterfaceTxRxCounts`, four TX-latency bin blocks of 0x140 bytes from +0x180) and
     copies `stats+0x30` → +0x790 and `stats+0xd8` → +0x794. The layout matches ax210's 25G332 notes (§2.4).
 - **Indirect callers [V]** (RE-W6 §2):
-  - In the Family, no function calls the interfaces' +0xb50, +0xb60, +0xb38 or +0xe28, and no table or `leaq` takes
-    their address (x86_64 and arm64e).
+  - In the Family, no function calls the interfaces' +0xb50, +0xb60, +0xb38 or +0xe28, and no table other than the
+    vtables, and no `leaq`, takes their address (x86_64 and arm64e).
   - Correction: `IO80211VirtualInterface::inputPacket` does reach the peer manager's `inputPacket` (+0x230) by a
     load-then-jump, but only for role 7 (generic peer manager). awdl0 is role 6.
   - The `getUnicastPackets` chain starts at the exported `dequeueTxPackets`, which nothing in the Family or Apple's x86
@@ -89,8 +89,9 @@ channels, and `AirportMtkAwdlInterface.cpp:3586` refuses the whole sequence if a
 - **Apple's x86 driver** (AppleBCMWLANCoreMac, 25G241 KDK):
   - [V] `updateInterfaceDataStats` appears only as an inherited vtable entry in seven interface classes. There is no
     relocation in `__text` or `__got`, no `+0xe28` displacement, and no call at +0xb50 or +0xb60 on an interface.
-  - Its two calls through +0xb38 (`watchdog`, debug `cmdStopDataPath`) pass one integer to the object at core+0x128→+0x1530
-    [V], so [I] another class (the bus layer), not `logTxPacket`.
+  - Its two calls through +0xb38 (`watchdog`, debug `cmdStopDataPath`) and its calls through +0xb50 and +0xb60
+    (`fetchAndUpdateRingParameters`, 0x57c0b, 0x57c45) each pass one integer to the object at core+0x128→+0x1530 [V], so
+    [I] another class (the bus layer), not the interface hooks.
   - [V] Its awdl0 frames move through its own Skywalk queue subclasses (`AppleBCMWLANSkywalkTx/RxSubmission/CompletionQueue`),
     so owning the queues is Apple's model too.
   - [V] Its frames get counted by its bus kext AppleBCMWLANBusInterfacePCIeMac, which calls +0xb50, +0xb60, +0xb38
