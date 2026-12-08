@@ -23,9 +23,9 @@ Tags: **[V]** verified here (log, binary or disassembly on this machine), **[I]*
 3. **[V] 1.1.3 calls none of the interface entries that feed those counters.** It doesn't call
    `updateInterfaceDataStats`, `inputPacket`, `logSkywalkTxReqPacket` or `logTxPacket` (§2.3). It moves awdl0 traffic through generic
    Skywalk queues with its own callbacks and its own `output()`.
-   - [V] What a counting driver does differently: Apple's x86 bus kext (AppleBCMWLANBusInterfacePCIeMac) calls
-     `inputPacket` on RX and `logSkywalkTxReqPacket`/`logTxPacket` on TX from its own queue classes, once per frame
-     (RE-W6 §6). The Family and IOSkywalk never call them for the driver.
+   - [V] What a counting driver does differently: Apple's x86 bus kext (AppleBCMWLANBusInterfacePCIeMac) calls the
+     hooks once per frame from its Skywalk datapath. For awdl0 that is `inputPacket` in its RX ring drain and
+     `logSkywalkTxReqPacket` in its TX submission queue (RE-W6 §6). The Family and IOSkywalk never call them for the driver.
 4. **The refusal of sequences with the DFS home channel is a second defect.**
    - [V] The two Data sequences, with only 44 and 6, were never refused, and Data dropped on zero counts, not on a refusal.
    - [I] The refusal costs the home-channel slot (the Low Power sequence programs four slots, 100/44/6/44, so one of
@@ -93,9 +93,9 @@ channels, and `AirportMtkAwdlInterface.cpp:3586` refuses the whole sequence if a
     [V], so [I] another class (the bus layer), not `logTxPacket`.
   - [V] Its awdl0 frames move through its own Skywalk queue subclasses (`AppleBCMWLANSkywalkTx/RxSubmission/CompletionQueue`),
     so owning the queues is Apple's model too.
-  - [V] Its frames get counted by its bus kext AppleBCMWLANBusInterfacePCIeMac, whose `AppleBCMWLANPCIeSkywalk*Queue`
-    classes call +0xb50, +0xb60, +0xb38 and +0xb40 on `queue->getInterface()` (RE-W6 §6). Which RX path carries awdl0
-    is [U].
+  - [V] Its frames get counted by its bus kext AppleBCMWLANBusInterfacePCIeMac, which calls +0xb50, +0xb60, +0xb38
+    and +0xb40 from its Skywalk datapath. For awdl0, RX goes through `rxCompRingDrain` on the frame's role-6 interface,
+    and TX through the TX submission queue with `isUnicast` from the destination (RE-W6 §6).
   - arm64e: the Family's side is the same (RE-W6 §5); the arm64e bus kext wasn't read.
 
 ### 2.3 What 1.1.3 does (binary, and study-only source)
@@ -129,8 +129,8 @@ Release-note line until then: "AirDrop works but is slow (~0.3 MB/s) until Ryzen
 
 ## 4. Still open
 
-- **The hand-off: answered** in [RE-W6](RE-W6-awdl-accounting.md). Left for the W6 design: which RX path Apple's bus
-  kext uses for awdl0, the `packet_info_tag` and `PacketSkywalkScratch` layouts, and (at runtime) whether the iPhone
+- **The hand-off: answered** in [RE-W6](RE-W6-awdl-accounting.md), including Apple's awdl0 RX and TX paths. Left for
+  the W6 design: the `packet_info_tag` and `PacketSkywalkScratch` layouts, and (at runtime) whether the iPhone
   resolves as an AWDL peer, since RX without a peer is dropped uncounted.
 - How much the refused home-channel slot costs once Data holds: measure on ch 100 before and after the fix (#1 slot-split
   test).
