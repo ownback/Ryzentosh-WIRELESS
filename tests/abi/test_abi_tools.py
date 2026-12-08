@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import json
 import os
+import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -22,6 +24,11 @@ CALL = b"\xe8\0\0\0\0"
 
 def table():
     with open(os.path.join(ROOT, "abi/25G241.json")) as handle:
+        return json.load(handle)
+
+
+def returns():
+    with open(os.path.join(ROOT, "abi/returns.json")) as handle:
         return json.load(handle)
 
 
@@ -92,20 +99,82 @@ class Table(unittest.TestCase):
         self.assertEqual(table()["uuids"]["IO80211Family"], "4184F404-9547-3499-A311-C1920829EA25")
 
     def test_returns_name_real_symbols_and_carry_evidence(self):
-        known = {s for c in table()["classes"].values() for s in c["own"].values()}
-        with open(os.path.join(ROOT, "abi/returns.json")) as handle:
-            returns = json.load(handle)
-        for sym, entry in returns.items():
+        t = table()
+        known = {s for c in t["classes"].values() for s in c["own"].values()}
+        for sym, entry in returns().items():
             if not sym.startswith("_Z", 1):
                 continue
             self.assertIn(sym, known)
             self.assertTrue(entry["type"] and entry["evidence"], sym)
             self.assertRegex(entry["site"], r" at 0x[0-9a-f]+", sym)
-            self.assertIn("IO80211Controller", entry["receiver"], sym)
+            # The receiver at the site is the declaring class or one of its subclasses: controller and
+            # interface vtables overlap in index range, so the class decides which method a slot is.
+            receiver = re.match(r"\w+", entry["receiver"]).group(0)
+            owner = re.match(r"__ZNK?(\d+)", sym)
+            declaring = sym[owner.end():owner.end() + int(owner.group(1))]
+            self.assertIn(receiver, t["classes"], sym)
+            self.assertTrue(receiver == declaring or extract.descends(receiver, declaring,
+                                                                     {c: i["super"] for c, i in
+                                                                      t["classes"].items()}), sym)
+
+    def test_header_carries_the_verified_returns(self):
+        """Family.hpp declares every verified method with its verified type (no SDK needed)."""
+        with open(os.path.join(ROOT, "src/io80211/abi/Family.hpp")) as handle:
+            header = handle.read()
+        t = table()
+        for sym, entry in returns().items():
+            if not sym.startswith("_Z", 1):
+                continue
+            owner = re.match(r"__ZNK?(\d+)", sym)
+            cls = sym[owner.end():owner.end() + int(owner.group(1))]
+            slot = next(int(i) for i, s in t["classes"][cls]["own"].items() if s == sym)
+            # The declaring class's block has the line without "override".
+            block = re.search(r"^class %s : .*?^};" % cls, header, re.S | re.M).group(0)
+            self.assertRegex(block, r"\n    virtual %s \w+\([^\n]*\)( const)?( = 0)?; // %d\n"
+                             % (re.escape(entry["type"]), slot), sym)
+
+    def test_adr0003_hooks_are_verified(self):
+        """ADR-0003 section 2: the awdl0 hooks and the packet address are callable and overridable."""
+        want = {
+            "__ZN23IO80211SkywalkInterface11inputPacketEP20IO80211NetworkPacketP15packet_info_tagP12ether_headerPbb":
+                "bool",
+            "__ZN23IO80211SkywalkInterface21logSkywalkTxReqPacketEP20IO80211NetworkPacketP20PacketSkywalkScratchPh"
+            "17apple80211_wme_acb": "void",
+            "__ZN23IO80211SkywalkInterface11logTxPacketEP20IO80211NetworkPacketP20PacketSkywalkScratch"
+            "17apple80211_wme_acb": "void",
+            "__ZN23IO80211SkywalkInterface21logTxCompletionPacketEP20IO80211NetworkPacketP20PacketSkywalkScratchPh"
+            "17apple80211_wme_acijbb": "void",
+            "__ZN23IO80211VirtualInterface25sendPendingPacketsToStackEPP20IO80211NetworkPacketj": "void",
+            "__ZN23IO80211VirtualInterface18freePendingPacketsEPP20IO80211NetworkPacketj": "void",
+            "__ZN20IO80211NetworkPacket17getVirtualAddressEv": "void *",
+        }
+        r = returns()
+        for sym, kind in want.items():
+            self.assertEqual(r[sym]["type"], kind, sym)
+        t = table()
+        packet = t["classes"]["IO80211NetworkPacket"]
+        self.assertEqual((packet["super"], packet["size"]), ("IOSkywalkNetworkPacket", 0x78))
+        self.assertEqual(packet["own"]["62"], "__ZN20IO80211NetworkPacket17getVirtualAddressEv")  # +0x1f0
+        self.assertEqual(t["classes"]["IOSkywalkNetworkPacket"]["slots"], 61)  # no +0x1f0 slot below
 
     def test_allowlist_is_current(self):
         with open(os.path.join(ROOT, "src/io80211/guard/Allowlist.hpp")) as handle:
             self.assertEqual(handle.read(), gen_allowlist.generate(table()))
+
+
+class Sources(unittest.TestCase):
+    def test_no_interface_data_stats_report(self):
+        """ADR-0003 section 1: nothing calls updateInterfaceDataStats (slot 453); only the generated header names it."""
+        hits = []
+        for folder, _, files in os.walk(os.path.join(ROOT, "src")):
+            for name in files:
+                path = os.path.join(folder, name)
+                if os.path.relpath(path, ROOT) == os.path.join("src", "io80211", "abi", "Family.hpp"):
+                    continue
+                with open(path, errors="replace") as handle:
+                    if "updateInterfaceDataStats" in handle.read():
+                        hits.append(os.path.relpath(path, ROOT))
+        self.assertEqual(hits, [])
 
 
 class Symbols(unittest.TestCase):
@@ -152,6 +221,7 @@ class Layout(unittest.TestCase):
                "-x", "c++", "-"]
         return subprocess.run(cmd, input=source, text=True, capture_output=True, cwd=ROOT).returncode == 0
 
+    @unittest.skipUnless(shutil.which("xcrun"), "SKIPPED: needs the macOS SDK")
     def test_unverified_methods_cannot_be_called_or_overridden(self):
         self.assertTrue(self.compiles("IOReturn f(IO80211Controller *c) { return c->isCommandProhibited(1); }"))
         self.assertFalse(self.compiles("void f(IO80211Controller *c) { c->debugStateInit(); }"))
@@ -161,6 +231,19 @@ class Layout(unittest.TestCase):
             self.assertFalse(self.compiles("struct T : IO80211Controller { RZWUnverified debugStateInit() override "
                                            "{ %s } };" % body), body)
         self.assertFalse(self.compiles("struct T : IO80211Controller { bool isCommandProhibited(int) override; };"))
+
+    @unittest.skipUnless(shutil.which("xcrun"), "SKIPPED: needs the macOS SDK")
+    def test_adr0003_hooks_compile(self):
+        """awdl0 can call inputPacket and override 486/487; our packet can override getVirtualAddress."""
+        self.assertTrue(self.compiles(
+            "bool f(IO80211VirtualInterface *i, IO80211NetworkPacket *p, packet_info_tag *t, ether_header *e) "
+            "{ bool held = false; return i->inputPacket(p, t, e, &held, false); }"))
+        self.assertTrue(self.compiles(
+            "struct A : IO80211AWDLProtocol { void sendPendingPacketsToStack(IO80211NetworkPacket **, unsigned int) "
+            "override {} void freePendingPackets(IO80211NetworkPacket **, unsigned int) override {} };"))
+        self.assertTrue(self.compiles("struct P : IO80211NetworkPacket { void *getVirtualAddress() override "
+                                      "{ return nullptr; } };"))
+        self.assertFalse(self.compiles("struct P : IO80211NetworkPacket { bool getBufferSize() override; };"))
 
     def test_bundle_id_and_version_agree(self):
         import plistlib

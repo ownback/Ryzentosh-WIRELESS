@@ -22,6 +22,7 @@ constexpr ClassSize kClasses[] = {
     {"IO80211Controller", 296},
     {"IO80211InfraInterface", 304},
     {"IO80211InfraProtocol", 304},
+    {"IO80211NetworkPacket", 120},
     {"IO80211SkywalkInterface", 296},
     {"IO80211VirtualInterface", 304},
     {"IO80211WorkQueue", 80},

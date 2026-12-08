@@ -80,5 +80,47 @@
   "site": "AppleBCMWLANCoreMac __ZN16AppleBCMWLANCore26getFaultReporterFromDriverEv at 0x495a4",
   "receiver": "IO80211Controller (via AppleBCMWLANCore)",
   "evidence": "64-bit pointer load in rax; the pointee class is not verified"
+ },
+ "__ZN23IO80211SkywalkInterface11inputPacketEP20IO80211NetworkPacketP15packet_info_tagP12ether_headerPbb": {
+  "type": "bool",
+  "site": "AppleBCMWLANBusInterfacePCIeMac __ZN23AppleBCMWLANPCIeSkywalk15rxCompRingDrainEP20AppleBCMWLANByteRingPvj at 0xb65c (callq *0xb50, slot 362), result tested at 0xb662; IO80211Family __ZN23IO80211SkywalkInterface11inputPacketEP20IO80211NetworkPacketP15packet_info_tagP12ether_headerPbb at 0x17604a and __ZN23IO80211VirtualInterface11inputPacketEP20IO80211NetworkPacketP15packet_info_tagP12ether_headerPbb at 0x1b0cac",
+  "receiver": "IO80211VirtualInterface: the awdl0 interface (AppleBCMWLANProximityInterface, an IO80211AWDLProtocol) on the role-6 path, RE-W6 and RE-W6b",
+  "evidence": "The caller tests only al (testb al,al, then the out byte). The base logs through IOLog and sets al to 1 (0x17604a); the IO80211VirtualInterface override returns the al of IO80211PeerManager::skywalkInputPacket (0x1b0de7 to 0x1b0dfa), 1 without a peer manager (0x1b0d2c) and 0 on its drop paths (0x1b0f5d). 0 means the driver frees the frame (RE-W6b section 5)"
+ },
+ "__ZN23IO80211SkywalkInterface21logSkywalkTxReqPacketEP20IO80211NetworkPacketP20PacketSkywalkScratchPh17apple80211_wme_acb": {
+  "type": "void",
+  "site": "AppleBCMWLANBusInterfacePCIeMac __ZN40AppleBCMWLANPCIeSkywalkTxSubmissionQueue14dequeuePacketsEP8OSObjectPP20IO80211NetworkPacketjPv at 0x43b7 (callq *0xb60, slot 364); IO80211Family __ZN23IO80211SkywalkInterface21logSkywalkTxReqPacketEP20IO80211NetworkPacketP20PacketSkywalkScratchPh17apple80211_wme_acb at 0x1760a6 and __ZN23IO80211VirtualInterface21logSkywalkTxReqPacketEP20IO80211NetworkPacketP20PacketSkywalkScratchPh17apple80211_wme_acb at 0x1af18a",
+  "receiver": "IO80211VirtualInterface: the awdl0 interface (AppleBCMWLANProximityInterface, an IO80211AWDLProtocol) on the role-6 path, RE-W6 and RE-W6b",
+  "evidence": "The caller never reads rax (the next instruction at 0x43be loads rdi). The base tail-jumps to IOLog (external relocation at 0x1760a7); the override returns without setting rax (0x1af28e) or tail-jumps to preQueuePacketCheckQuietMode (0x1af27b)"
+ },
+ "__ZN23IO80211SkywalkInterface11logTxPacketEP20IO80211NetworkPacketP20PacketSkywalkScratch17apple80211_wme_acb": {
+  "type": "void",
+  "site": "AppleBCMWLANBusInterfacePCIeMac __ZN40AppleBCMWLANPCIeSkywalkTxSubmissionQueue14dequeuePacketsEP8OSObjectPP20IO80211NetworkPacketjPv at 0x447d (callq *0xb38, slot 359); IO80211Family __ZN23IO80211SkywalkInterface11logTxPacketEP20IO80211NetworkPacketP20PacketSkywalkScratch17apple80211_wme_acb at 0x17605c and __ZN23IO80211VirtualInterface11logTxPacketEP20IO80211NetworkPacketP20PacketSkywalkScratch17apple80211_wme_acb at 0x1b0fae",
+  "receiver": "IO80211VirtualInterface: the awdl0 interface (AppleBCMWLANProximityInterface, an IO80211AWDLProtocol) on the role-6 path, RE-W6 and RE-W6b",
+  "evidence": "The caller overwrites rax with the next instruction (0x4484). The base tail-jumps to IOLog (external relocation at 0x17605d); the override returns at once without a peer manager (0x1b1038) or tail-jumps to IO80211PeerManager::skywalkLogTxPacket (0x1b1033), whose epilogue leaves no result in rax"
+ },
+ "__ZN23IO80211SkywalkInterface21logTxCompletionPacketEP20IO80211NetworkPacketP20PacketSkywalkScratchPh17apple80211_wme_acijbb": {
+  "type": "void",
+  "site": "AppleBCMWLANBusInterfacePCIeMac __ZN40AppleBCMWLANPCIeSkywalkTxCompletionQueue14enqueuePacketsEP8OSObjectPP20IO80211NetworkPacketjPv at 0x5f04 (callq *0xb40, slot 360); IO80211Family __ZN23IO80211SkywalkInterface21logTxCompletionPacketEP20IO80211NetworkPacketP20PacketSkywalkScratchPh17apple80211_wme_acijbb at 0x176070 and __ZN23IO80211VirtualInterface21logTxCompletionPacketEP20IO80211NetworkPacketP20PacketSkywalkScratchPh17apple80211_wme_acijbb at 0x1b103a",
+  "receiver": "IO80211VirtualInterface: the awdl0 interface (AppleBCMWLANProximityInterface, an IO80211AWDLProtocol) on the role-6 path, RE-W6 and RE-W6b",
+  "evidence": "The caller overwrites rax at 0x5f0f. The base tail-jumps to IOLog (external relocation at 0x176071); the override returns after skywalkReportTransmitStatus without setting rax (0x1b10dd to 0x1b10f6)"
+ },
+ "__ZN23IO80211VirtualInterface25sendPendingPacketsToStackEPP20IO80211NetworkPacketj": {
+  "type": "void",
+  "site": "IO80211Family __ZN15IO80211AWDLPeer7pppDoneEb at 0x3cc77 (callq *0xf30, slot 486); IO80211Family __ZN23IO80211VirtualInterface25sendPendingPacketsToStackEPP20IO80211NetworkPacketj at 0x1b1e82; AppleBCMWLANCoreMac __ZN30AppleBCMWLANProximityInterface25sendPendingPacketsToStackEPP20IO80211NetworkPacketj at 0x1717d7",
+  "receiver": "IO80211VirtualInterface: the peer's awdl0 interface; Apple's override is AppleBCMWLANProximityInterface (CoreMac vtable relocation 0x23daa8)",
+  "evidence": "The caller jumps on at 0x3cc7d without reading rax. The default tail-jumps to IOLog (external relocation at 0x1b1e83); Apple's override returns without setting eax for the result"
+ },
+ "__ZN23IO80211VirtualInterface18freePendingPacketsEPP20IO80211NetworkPacketj": {
+  "type": "void",
+  "site": "IO80211Family __ZN15IO80211AWDLPeer25flushPacketsWaitingForPPPEv at 0x3cf87 and __ZN15IO80211AWDLPeer26ageoutPacketsWaitingForPPPEv at 0x27984 (callq *0xf38, slot 487); IO80211Family __ZN23IO80211VirtualInterface18freePendingPacketsEPP20IO80211NetworkPacketj at 0x1b1ea2; AppleBCMWLANCoreMac __ZN30AppleBCMWLANProximityInterface18freePendingPacketsEPP20IO80211NetworkPacketj at 0x17186e",
+  "receiver": "IO80211VirtualInterface: the peer's awdl0 interface; Apple's override is AppleBCMWLANProximityInterface (CoreMac vtable relocation 0x23dab0)",
+  "evidence": "Both callers overwrite rax next (0x3cf8d, 0x2798a). The default tail-jumps to IOLog (external relocation at 0x1b1ea3); Apple's override returns without setting eax for the result"
+ },
+ "__ZN20IO80211NetworkPacket17getVirtualAddressEv": {
+  "type": "void *",
+  "site": "IO80211Family __ZN23IO80211VirtualInterface11logTxPacketEP20IO80211NetworkPacketP20PacketSkywalkScratch17apple80211_wme_acb at 0x1b0fea (callq *0x1f0, slot 62); IO80211Family __ZN20IO80211NetworkPacket17getVirtualAddressEv at 0x1cdf30",
+  "receiver": "IO80211NetworkPacket, the packet argument of the hook",
+  "evidence": "The caller adds a byte offset to all of rax (0x1b0ff3) and uses the sum as an address. The base returns 0 in eax (0x1cdf34), which zero-extends to a null pointer; the pointee type is not verified"
  }
 }

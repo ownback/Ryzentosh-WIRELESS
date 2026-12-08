@@ -1,6 +1,6 @@
 # ADR-0003: awdl0 datapath calls the Family's per-frame hooks (R-AWDL-DATA)
 
-Status: **proposed** (draft, W6 design). Issue: [WIRELESS#24](https://github.com/ownback/Ryzentosh-WIRELESS/issues/24),
+Status: **accepted** (Root Orchestrator, 2026-12-08). Issue: [WIRELESS#24](https://github.com/ownback/Ryzentosh-WIRELESS/issues/24),
 W6 [WIRELESS#9](https://github.com/ownback/Ryzentosh-WIRELESS/issues/9), root issue ownback/Ryzentosh#18.
 Author: Project Lead, claude-opus-5-5/xhigh, 2026-12-08.
 Evidence: [RE-W6](../re/RE-W6-awdl-accounting.md) (hooks and Apple's call sites), [RE-W6b](../re/RE-W6b-packet-layouts.md)
@@ -51,7 +51,9 @@ return evidence and an Apple site with its receiver class:
 | 487 | `freePendingPackets(IO80211NetworkPacket**, uint32_t)` | `void` | callers `flushPacketsWaitingForPPP` 0x3cf87 and `ageoutPacketsWaitingForPPP` 0x27984 discard %rax; default 0x1b1ea2; Apple 0x17186e |
 | packet +0x1f0 | `IO80211NetworkPacket::getVirtualAddress()` | pointer | base returns 0 (0x1cdf30); the result is used as a 64-bit address (0x1b0ff3) |
 
-All rows are [V] (RE-W6b §5 and the Fable review of PR #27). `IO80211NetworkPacket` gets added to `abi/25G241.json`
+All rows are [V] (RE-W6b §5 and the Fable review of PR #27). Slots 359, 360, 362 and 364 first appear in
+`IO80211SkywalkInterface`, so their `returns.json` keys are that class's symbols and the type is inherited down to
+`IO80211VirtualInterface`; the entries cite both implementations and the bus kext site (branch `w6/abi-hooks-tests`). `IO80211NetworkPacket` gets added to `abi/25G241.json`
 (class, size 0x78, slots) so our packet class's layout is checked like the others. `make symbols` gains its C2, D2 and
 `gMetaClass` and `IO80211VirtualInterface::stashMulticastPacketPair`. `tools/abi/gen_headers.py` regenerates the
 header, and `make layout` and `make symbols` must stay green.
@@ -180,12 +182,35 @@ status, queue capacity, isLinkMulticast, false)`, as Apple does at 0x5f04 [V].
 
 ## Open before code
 
-- What the MT7922 hands up for an AWDL data frame (802.11 or 802.3, where the AWDL header sits), so our RX path produces
-  §4.1's form (W3/W6 hardware facts).
-- The multicast marking path (§5.4).
-- The Family's expectations about context around the hooks (§7).
-- Which `logTxCompletionPacket` status values the Family tells apart (§6).
-- RX pool sizing with held frames (bounded by the Family's descriptor pool, but they pin buffers for an unbounded time),
-  and what happens to held frames at interface stop or pool teardown ([I] the Family flushes them through 487).
-- The two untraced `pppDone` call sites (§7).
-- The arm64e bus kext isn't read; the Family side is common code (RE-W6b §8).
+Tracked items. Each one is closed by an RE note or a named host test (in `tests/host/awdl_datapath_test.cpp` unless
+said otherwise), and all of them gate the first candidate.
+
+| ID | Item | Closed by | Gate | Status |
+|---|---|---|---|---|
+| O1 | What the MT7922 hands up for an AWDL data frame (802.11 or 802.3, where the AWDL header sits), so our RX path produces §4.1's form (W3/W6 hardware facts) | RE note from a capture on our chip, then a host test that converts the chip's form into the input `testRxStrip` uses (`Datapath::receive` takes RE-W6b §4.1's form today; TODO(O1) in `AwdlDatapath.hpp`) | before the first candidate | open |
+| O2 | The multicast marking path (§5.4): how the duplicate is marked (scratch +0x28 bit 7, private +0x90 bit 7), whether its scratch is zeroed, and `stashMulticastPacketPair`'s return type | RE note (bus kext `dequeuePackets` 0x4066/0x4094/0x4225, `dupAndTransmitMcastPacket` 0x2b56), then a host test of the marked second pass beyond `testTxGatesAndMulticast` (TODO(O2) behind `MulticastStash`) | before the first candidate | open |
+| O3 | The Family's expectations about context around the hooks (§7): its work queue or a gate, and which context 486/487 arrive in | RE note | before the first candidate | open |
+| O4 | Which `logTxCompletionPacket` status values the Family tells apart (§6) | RE note (`kWlToHostTxStatusMap`, the Family's `updateTxPacketStats` branches), then a host test of our status mapping (TODO(O4) on `TxCompletion::status`) | before the first candidate | open |
+| O5 | RX pool sizing with held frames (bounded by the Family's descriptor pool, but they pin buffers for an unbounded time), and what happens to held frames at interface stop or pool teardown ([I] the Family flushes them through 487) | RE note, then a host test that tears down with frames held and finds every one freed once (`testHeldFrames` covers 486 after our queue is gone and a queue stopping mid-batch) | before the first candidate | open |
+| O6 | The two untraced `pppDone` call sites (0x91d77, 0x947ee, §7) | RE note | before the first candidate | open |
+| O7 | The arm64e bus kext isn't read; the Family side is common code (RE-W6b §8) | RE note, or a Lead decision that the x86_64 reading is enough for an x86_64-only kext | before the first candidate | open |
+
+### Decisions taken in the host component (branch `w6/abi-hooks-tests`)
+
+Each is asserted by `tests/host/awdl_datapath_test.cpp`:
+- **Malformed RX** (shorter than 30 bytes, outside the buffer, or one of the seven SNAP bytes Apple compares is wrong):
+  freed without the hook and counted. Apple's minimum is 0x1c; ours keeps the EtherType after the strip. The SNAP byte
+  at +0x15 isn't compared, as Apple doesn't.
+- **TID 8 or more:** written as 0 (best effort) and counted. That avoids the Family's per-frame IOLog, and the frame isn't
+  dropped for a metadata fault.
+- **Preconditions:** without a peer manager or with a role other than 6, no hook is called. RX and TX frames are freed and
+  counted, and a completion skips its hook. The TX gates come first, so a disabled interface still requeues. Held frames
+  still come back through 486/487.
+- **TX refusals:** headroom under 16, a frame under 14 bytes, an AC of 4 or more, an 802.3 length over 0xffff, or a frame
+  outside its buffer: freed without the hook. If the ring refuses a frame after the hook ran, it is freed and counted.
+- **Sequence word:** one 12-bit counter per AC, using the value before the increment. It is stored little-endian on air, as
+  Apple stores it (0x4358, no byte swap); the 802.3 length is big-endian (0x42f3). Apple counts per flow queue; per AC
+  is [I] the same for one queue per AC.
+- **Group TX first pass:** stashed before any header is built, so the marked duplicate is encapsulated once.
+- **Held batches:** every non-null entry is staged or freed exactly once, with one flush per batch. A stage our queue
+  refuses frees that frame. The array isn't kept and its length isn't capped at 0x40.

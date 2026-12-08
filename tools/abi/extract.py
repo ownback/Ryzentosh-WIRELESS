@@ -23,7 +23,7 @@ CLASSES = (
     "IOSkywalkPacketQueue", "IOSkywalkTxSubmissionQueue", "IOSkywalkTxCompletionQueue",
     "IOSkywalkRxSubmissionQueue", "IOSkywalkRxCompletionQueue", "IOSkywalkLogicalLink",
     "IO80211Controller", "IO80211SkywalkInterface", "IO80211InfraInterface", "IO80211InfraProtocol",
-    "IO80211VirtualInterface", "IO80211AWDLProtocol", "IO80211WorkQueue",
+    "IO80211VirtualInterface", "IO80211AWDLProtocol", "IO80211WorkQueue", "IO80211NetworkPacket",
 )
 
 

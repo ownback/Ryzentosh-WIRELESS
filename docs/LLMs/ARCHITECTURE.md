@@ -7,6 +7,7 @@ Maintained by repo-cartographer. W2 (issue #5) only; the rest follows ADR-0001.
 - `tools/abi`: `extract.py` (KDK → table), `gen_headers.py` (table → `src/io80211/abi/Family.hpp`), `gen_allowlist.py` (table → guard allowlist), `check_layout.py` (clang's vtables vs the table), `check_symbols.py` (undefined symbols vs declared libraries).
 - `src/io80211/abi/Family.hpp`: generated. A method without a verified return type returns `RZWUnverified`, a class nobody can construct or destroy, so it can't be called, or implemented by a body that returns (a body that never returns still compiles).
 - `src/io80211/guard`: `AbiGuard` (pure, host-tested) and the generated `Allowlist.hpp`.
+- `src/io80211/awdl`: `AwdlDatapath` (pure, host-tested): where awdl0 RX, TX and TX completion call the Family's per-frame hooks, held frames (slots 486/487), the per-packet scratch and the AWDL data header (ADR-0003). The kernel side implements its small interfaces (`HookSink`, `PacketAccess`, `DeliveryQueue`, `FreePath`, `InterfaceFacts`, `MulticastStash`, `FirmwareRing`). It lives under `src/io80211` because its contract is the Family's, beside the future `RyzentoshAWDLInterface`.
 - `src/io80211/controller`: `KernelFacts` (kernel side of the guard) and the skeleton `RyzentoshWLANController`.
 
 ## Entry points

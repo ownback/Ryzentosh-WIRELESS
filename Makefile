@@ -30,16 +30,23 @@ generate:
 	$(PYTHON) tools/abi/gen_headers.py $(ABI) abi/returns.json -o src/io80211/abi/Family.hpp
 	$(PYTHON) tools/abi/gen_allowlist.py $(ABI) -o src/io80211/guard/Allowlist.hpp
 
-test: $(BUILD)/abi_guard_test $(BUILD)/chip_test $(BUILD)/bringup_test
+test: $(BUILD)/abi_guard_test $(BUILD)/chip_test $(BUILD)/bringup_test $(BUILD)/awdl_datapath_test
 	$(BUILD)/abi_guard_test
 	$(BUILD)/chip_test
 	$(BUILD)/bringup_test
+	$(BUILD)/awdl_datapath_test
 	$(PYTHON) -m unittest discover -s tests/abi -p 'test_*.py'
 
 $(BUILD)/abi_guard_test: src/io80211/guard/AbiGuard.cpp tests/host/abi_guard_test.cpp $(HPP)
 	@mkdir -p $(dir $@)
 	$(CXX) -std=gnu++17 $(WARN) -Wconversion -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
 	  src/io80211/guard/AbiGuard.cpp tests/host/abi_guard_test.cpp -o $@
+
+# The awdl0 datapath is pure: the kernel side implements its interfaces (ADR-0003).
+$(BUILD)/awdl_datapath_test: src/io80211/awdl/AwdlDatapath.cpp tests/host/awdl_datapath_test.cpp $(HPP)
+	@mkdir -p $(dir $@)
+	$(CXX) -std=gnu++17 $(WARN) -Wconversion -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+	  src/io80211/awdl/AwdlDatapath.cpp tests/host/awdl_datapath_test.cpp -o $@
 
 $(BUILD)/chip_test $(BUILD)/bringup_test: $(BUILD)/%: tests/host/%.cpp $(LOGIC) $(HPP)
 	@mkdir -p $(dir $@)
