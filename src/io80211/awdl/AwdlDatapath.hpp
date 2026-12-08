@@ -13,12 +13,17 @@
 // - Four entry groups may run at the same time as each other: the RX drain (postRxBuffer, receive,
 //   endReceive), TX dequeue (transmit), TX completion (complete) and the Family's held-frame calls
 //   (sendPendingPacketsToStack, freePendingPackets, slots 486/487, in Family contexts).
-// - Within a group calls are serialised by the caller, except transmit, which may run concurrently for
-//   different ACs (each AC has its own sequence counter) but not for the same AC.
-// - The Datapath holds no lock, and none may be held across a hook call: the Family may call 486 holding
-//   its own locks while our RX drain is inside inputPacket, so one lock around the whole Datapath would
-//   invert the lock order. The environment is fixed at construction; Counters are updated with relaxed
-//   atomics. DeliveryQueue and FreePath must be safe to call from all four groups at once.
+// - Shared state, and who must serialise it: the RX drain calls are serialised by the caller (they share
+//   the staged flag); transmit may run concurrently for different ACs but not for the same AC (each AC has
+//   its own sequence counter, O9). complete and 486/487 touch only the counters, so the Datapath needs no
+//   serialisation for them; what the Family guarantees about 486/487 is O3.
+// - The Datapath holds no lock. A caller may hold its own context (for example our RX workloop's gate)
+//   across a hook call only if neither the 486/487 path nor DeliveryQueue or FreePath ever takes it: the
+//   Family may call 486 holding its own locks while our RX drain is inside inputPacket, so a lock on both
+//   paths would invert the lock order. For the same reason one lock around the whole Datapath isn't allowed.
+// - The environment is fixed at construction; Counters are updated with relaxed atomics. DeliveryQueue and
+//   FreePath must be safe to call from all four groups at once, FirmwareRing and MulticastStash from
+//   transmits on different ACs at once.
 #ifndef RZW_AWDL_DATAPATH_HPP
 #define RZW_AWDL_DATAPATH_HPP
 
@@ -48,6 +53,8 @@ constexpr size_t kEncapsulation = 16;          // LLC/SNAP (8) + AWDL data heade
 constexpr size_t kEthernetHeader = 14;         // dst, src, EtherType
 constexpr size_t kMinRxFrame = 30;             // 802.3 header (14) + encapsulation + EtherType
 constexpr uint32_t kMaxHeadroom = 0xff;        // IOSkywalkPacket::setHeadroom(unsigned char)
+constexpr size_t kTxGroupFlagOffset = 0x28;    // TX scratch: bit 7 picks the multicast stash or send path
+constexpr uint8_t kTxGroupFlag = 0x80;         // (bus kext 0x4020-0x4025); cleared before the hook (0x421f-0x4225)
 constexpr uint32_t kSequenceMask = 0xfff;      // the AWDL sequence word: AC << 12 | 12-bit sequence
 constexpr uint8_t kAcCount = 4;                // apple80211_wme_ac BE, BK, VI, VO
 constexpr uint32_t kFamilyPendingBatch = 0x40; // the Family's held-frame array (ADR-0003 §7)
@@ -96,7 +103,9 @@ protected:
     ~DeliveryQueue() = default;
 };
 
-// Returns a packet to our pool (Apple: the pool's deallocatePacket).
+// Returns a packet to our pool. free() also clears the packet's mark (MulticastStash::isMarked): Apple clears
+// private +0x90 bit 7 at the call site before every deallocatePacket (0x3d21), and the pool doesn't, so a
+// recycled packet must never come back marked.
 class FreePath {
 public:
     virtual void free(Packet *packet) = 0;
@@ -119,9 +128,12 @@ protected:
     ~InterfaceFacts() = default;
 };
 
-// The first pass of a group-addressed TX frame, and Apple's "already marked" packet flag (private +0x90
-// bit 7). TODO(O2, ADR-0003): how the duplicate gets marked is untraced. Until O2 closes, the kernel side
-// owns the mark and stashMulticastPacketPair.
+// The first pass of a group-addressed TX frame, and the mark on the duplicate that comes back.
+// Apple has two flags: private +0x90 bit 7, set only on the duplicate (duplicatePacket 0x8b4a), keeps the
+// scratch from being zeroed (0x322f/0x3236); scratch +0x28 bit 7 picks stash or send (0x4020-0x4025), and the
+// second pass clears it before the hook (0x421f-0x4225), as transmit() does. isMarked() stands for both
+// until O2 (ADR-0003) traces who sets the scratch bit and whether the two can differ. Until then the kernel
+// side owns the mark and stashMulticastPacketPair.
 class MulticastStash {
 public:
     // A marked packet keeps its scratch at dequeue (Apple skips the zeroing, 0x322f/0x3236).
@@ -218,7 +230,9 @@ public:
 
     // A relaxed snapshot: each counter is read atomically, the set isn't one instant.
     Counters counters() const;
-    // Frames the Family holds now: rxHeld - heldDelivered - heldFreed (from one snapshot).
+    // Frames the Family holds: rxHeld - heldDelivered - heldFreed, clamped at 0. rxHeld is counted after
+    // inputPacket returns, so 486/487 can count a frame first; the value is exact only while no RX drain and
+    // no 486/487 call runs (for example at teardown, after both have stopped).
     uint64_t heldOutstanding() const;
 
 private:

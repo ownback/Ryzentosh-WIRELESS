@@ -59,6 +59,8 @@ void Datapath::drop(Packet *packet, uint64_t *counter)
     env_.freePath->free(packet);
 }
 
+static_assert(sizeof(Counters) == 19 * sizeof(uint64_t), "counters() reads every field: add new ones there");
+
 Counters Datapath::counters() const
 {
     Counters c;
@@ -86,8 +88,11 @@ Counters Datapath::counters() const
 
 uint64_t Datapath::heldOutstanding() const
 {
-    const Counters c = counters();
-    return c.rxHeld - c.heldDelivered - c.heldFreed;
+    // The returns first, rxHeld last: both only grow, so a frame counted by 486/487 in between can't make
+    // done exceed held by more than the frames still inside inputPacket, and the clamp covers those.
+    const uint64_t done = load(&counters_.heldDelivered) + load(&counters_.heldFreed);
+    const uint64_t held = load(&counters_.rxHeld);
+    return held > done ? held - done : 0;
 }
 
 void Datapath::postRxBuffer(Packet *packet) { clear(env_.packets->scratch(packet)); }
@@ -183,6 +188,10 @@ TxOutcome Datapath::transmit(Packet *packet, uint8_t ac)
     const bool marked = env_.multicast->isMarked(packet);
     if (!marked)
         clear(scratch);
+
+    // The second pass clears the stash-or-send flag before the hook (Apple 0x421f-0x4225).
+    if (marked)
+        scratch->bytes[kTxGroupFlagOffset] &= static_cast<uint8_t>(~kTxGroupFlag);
 
     const uint8_t *ethernet = base + offset;
     const bool group = groupAddressed(ethernet);

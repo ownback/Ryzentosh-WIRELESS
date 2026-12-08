@@ -130,7 +130,9 @@ In our TX submission queue's dequeue for awdl0, for each frame:
    on-air form. Then hand the frame to the firmware ring.
 4. Group-addressed frames follow Apple's path. A first pass is duplicated and handed to
    `IO80211VirtualInterface::stashMulticastPacketPair` without a hook call; a marked frame gets the hook with
-   `isUnicast` = 0 [V]. The marking (scratch+0x28 bit 7) is traced before this is coded.
+   `isUnicast` = 0 [V]. Scratch +0x28 bit 7 picks stash or send (0x4020–0x4025), and the second pass clears it
+   before the hook (0x421f–0x4225) [V]; private +0x90 bit 7 is set only on the duplicate (`duplicatePacket` 0x8b4a)
+   and keeps its scratch from being zeroed [V]. Who sets the scratch bit is O2.
 
 ### 6. TX completion
 
@@ -193,7 +195,7 @@ said otherwise), and all of them gate the first candidate.
 | ID | Item | Closed by | Gate | Status |
 |---|---|---|---|---|
 | O1 | What the MT7922 hands up for an AWDL data frame (802.11 or 802.3, where the AWDL header sits), so our RX path produces §4.1's form (W3/W6 hardware facts) | RE note from a capture on our chip, then a host test that converts the chip's form into the input `testRxStrip` uses (`Datapath::receive` takes RE-W6b §4.1's form today; TODO(O1) in `AwdlDatapath.hpp`) | before the first candidate | open |
-| O2 | The multicast marking path (§5.4): how the duplicate is marked (scratch +0x28 bit 7, private +0x90 bit 7) and `stashMulticastPacketPair`'s return type | RE note (bus kext `dequeuePackets` 0x4066/0x4094/0x4225, `dupAndTransmitMcastPacket` 0x2b56), then a host test of the marked second pass beyond `testTxGatesAndMulticast` (TODO(O2) behind `MulticastStash`) | before the first candidate | open |
+| O2 | The multicast marking path (§5.4): who sets scratch +0x28 bit 7 on the duplicate (Apple's stash-or-send flag; our `transmit()` clears it on the second pass before the hook, as Apple does at 0x421f–0x4225), whether it can differ from private +0x90 bit 7 (set in `duplicatePacket` 0x8b4a; our `isMarked()` stands for both until this closes), and `stashMulticastPacketPair`'s return type | RE note (bus kext `dequeuePackets` 0x4066/0x4094/0x4225, `dupAndTransmitMcastPacket` 0x2b56), then a host test of the marked second pass beyond `testTxGatesAndMulticast` (TODO(O2) behind `MulticastStash`) | before the first candidate | open |
 | O3 | The Family's expectations about context around the hooks (§7): its work queue or a gate, and which context 486/487 arrive in | RE note | before the first candidate | open |
 | O4 | Which `logTxCompletionPacket` status values the Family tells apart (§6), and whether a frame the ring refuses after `logSkywalkTxReqPacket` (teardown only: ring space is reserved before `transmit()`) also gets a failure completion | RE note (`kWlToHostTxStatusMap`, the Family's `updateTxPacketStats` branches), then a host test of our status mapping (TODO(O4) on `TxCompletion::status`) | before the first candidate | open |
 | O5 | RX pool sizing with held frames (bounded by the Family's descriptor pool, but they pin buffers for an unbounded time), and what happens to held frames at interface stop or pool teardown ([I] the Family flushes them through 487) | RE note, then a host test that tears down with frames held and finds every one freed once (`testHeldFrames` covers 486 after our queue is gone and a queue stopping mid-batch) | before the first candidate | open |
@@ -223,8 +225,11 @@ Each is asserted by `tests/host/awdl_datapath_test.cpp`:
   length over 0xffff, or a frame or offset outside its buffer: freed without the hook, scratch untouched. The ring
   refuses a frame after the hook only at teardown (the kernel side reserves ring space first); it is then freed and
   counted (O4).
-- **TX scratch:** zeroed after those checks for every packet except a marked multicast duplicate, which keeps it (Apple
-  0x322f/0x3236). A group first pass is zeroed before it goes to the stash.
+- **TX scratch:** zeroed for every dequeued packet except a marked multicast duplicate, which keeps it (Apple
+  0x322f/0x3236). Apple zeroes at the top of the loop, before the gates; we zero after the gates and checks, which
+  nothing can observe because a packet that fails them is freed. A group first pass is zeroed before it goes to the
+  stash. The marked pass clears scratch +0x28 bit 7 before the hook (0x421f–0x4225). `FreePath::free()` clears the
+  mark, as Apple clears private +0x90 bit 7 before every `deallocatePacket` (0x3d21).
 - **Completion:** skipped without a hook and counted when the packet has no buffer or the AC isn't 0–3.
 - **Sequence word:** one 12-bit counter per AC, using the value before the increment. It is stored little-endian on air, as
   Apple stores it (0x4358, no byte swap); the 802.3 length is big-endian (0x42f3). Apple counts per flow queue; per AC
@@ -234,6 +239,8 @@ Each is asserted by `tests/host/awdl_datapath_test.cpp`:
   refuses frees that frame. The array isn't kept and its length isn't capped at 0x40. That each packet comes back
   through only one of 486/487, once, is the Family's side of the contract; `heldOutstanding()` (rxHeld − heldDelivered
   − heldFreed) shows frames still held.
-- **Concurrency:** the RX drain, TX dequeue, TX completion and 486/487 may run at once. The Datapath holds no lock and
-  none is held across a hook call (one lock around it would invert the lock order with the Family's locks around 486).
+- **Concurrency:** the RX drain, TX dequeue, TX completion and 486/487 may run at once. The Datapath holds no lock. A
+  caller's own context (such as the RX workloop's gate) may be held across a hook call only if the 486/487 path,
+  `DeliveryQueue` and `FreePath` never take it; one lock around the whole Datapath would invert the lock order with
+  the Family's locks around 486. `heldOutstanding()` is clamped at 0 and exact only when no RX drain or 486/487 runs.
   Counters use relaxed atomics; our queue reports "gone" only by `stage()` returning false.

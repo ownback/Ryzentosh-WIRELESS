@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -69,6 +70,7 @@ struct Mock : awdl::HookSink, awdl::PacketAccess, awdl::DeliveryQueue, awdl::Fre
     // inputPacket behaviour
     bool inputResult = true;
     bool inputHolds = false;
+    std::function<void(Packet *)> duringInput; // runs inside inputPacket, before it returns
     // facts
     bool peerManager = true;
     uint8_t roleValue = awdl::kAwdlRole;
@@ -103,6 +105,8 @@ struct Mock : awdl::HookSink, awdl::PacketAccess, awdl::DeliveryQueue, awdl::Fre
         e.heldOnEntry = *held;
         e.extended = extendedStats;
         events.push_back(e);
+        if (duringInput)
+            duringInput(p);
         *held = inputHolds;
         return inputResult;
     }
@@ -150,7 +154,11 @@ struct Mock : awdl::HookSink, awdl::PacketAccess, awdl::DeliveryQueue, awdl::Fre
         return true;
     }
     void flush() override { events.push_back(snap(Kind::Flush, nullptr)); }
-    void free(Packet *p) override { events.push_back(snap(Kind::Free, p)); }
+    void free(Packet *p) override
+    {
+        events.push_back(snap(Kind::Free, p));
+        p->marked = false; // FreePath's contract: a free clears the mark
+    }
 
     bool hasPeerManager() override { return peerManager; }
     uint8_t role() override { return roleValue; }
@@ -281,7 +289,8 @@ static void testScratch()
     CHECK(req && req->scratch == &t->scratch && zero(req->scratchBytes, 0, 0x30));
     CHECK(alignof(awdl::Scratch) == 8 && sizeof(awdl::Scratch) == 0x30);
 
-    // A group first pass is zeroed before the stash; the marked packet keeps its scratch (0x322f/0x3236).
+    // A group first pass is zeroed before the stash; the marked packet keeps its scratch (0x322f/0x3236)
+    // except the stash-or-send flag, scratch +0x28 bit 7, which is cleared before the hook (0x421f-0x4225).
     Mock m4;
     Datapath d4(m4.env());
     auto g = txPacket(kGroup, 4);
@@ -289,11 +298,13 @@ static void testScratch()
     CHECK(d4.transmit(g.get(), 0) == TxOutcome::Stashed);
     const Event *st = m4.first(Kind::Stash);
     CHECK(st && zero(st->scratchBytes, 0, 0x30));
-    fill(g->scratch, 0x66);
+    fill(g->scratch, 0xff);
     g->marked = true;
     CHECK(d4.transmit(g.get(), 0) == TxOutcome::Submitted);
     const Event *mr = m4.first(Kind::TxReq);
-    CHECK(mr && mr->scratchBytes == Bytes(0x30, 0x66));
+    Bytes expected(0x30, 0xff);
+    expected[awdl::kTxGroupFlagOffset] = 0x7f;
+    CHECK(mr && mr->scratchBytes == expected);
 }
 
 static void testRxStrip()
@@ -420,6 +431,28 @@ static void testRxResults()
         CHECK(m.count(Kind::Flush) == 0);
         CHECK(d.counters().rxHeld == 1 && d.heldOutstanding() == 1);
     }
+    // The Family frees a held frame through 487 before our RX drain has counted it as held: the outstanding
+    // count doesn't wrap, and the ledger balances once inputPacket has returned.
+    {
+        Mock m;
+        m.inputHolds = true;
+        Datapath *dp = nullptr;
+        uint64_t outstandingInside = 1;
+        m.duringInput = [&](Packet *p) {
+            Packet *const batch[1] = {p};
+            dp->freePendingPackets(batch, 1);
+            outstandingInside = dp->heldOutstanding();
+        };
+        Datapath d(m.env());
+        dp = &d;
+        auto p = rxPacket(kDst, 8);
+        CHECK(d.receive(p.get(), 0, 0) == RxOutcome::Held);
+        CHECK(outstandingInside == 0);
+        CHECK(m.count(Kind::Free, p.get()) == 1);
+        const awdl::Counters c = d.counters();
+        CHECK(c.rxHeld == 1 && c.heldFreed == 1 && c.rxHeld == c.heldDelivered + c.heldFreed);
+        CHECK(d.heldOutstanding() == 0);
+    }
     // 1 with the held byte clear: staged once, no second inputPacket, one flush per drain.
     {
         Mock m;
@@ -539,6 +572,18 @@ static void testTxGatesAndMulticast()
         CHECK(m.events.size() == 1 && m.count(Kind::Free, p.get()) == 1);
         CHECK(p->buffer == before && p->offset == 32 && p->length == 18);
         CHECK(d.counters().txNotReady == 1);
+    }
+    // A marked duplicate that fails a gate is freed, and the free clears its mark, so the recycled packet
+    // isn't treated as a duplicate on its next use (Apple 0x3d21).
+    {
+        Mock m;
+        m.ready = false;
+        Datapath d(m.env());
+        auto p = txPacket(kGroup, 4);
+        p->marked = true;
+        CHECK(d.transmit(p.get(), 0) == TxOutcome::NotReady);
+        CHECK(m.count(Kind::Free, p.get()) == 1 && !p->marked);
+        CHECK(m.count(Kind::TxReq) == 0 && m.count(Kind::Stash) == 0);
     }
     // Interface id 0 is a valid id.
     Mock m0;
