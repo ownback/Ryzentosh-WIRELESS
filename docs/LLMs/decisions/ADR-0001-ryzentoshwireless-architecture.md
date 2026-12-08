@@ -216,12 +216,15 @@ replaces RB-W2's R1 ("report AWDL RX/TX to IO80211"), which assumed a report was
     hooks once per frame, as Apple's x86 bus kext does from its Skywalk datapath (the RX ring drain on RX, the queue
     classes on TX) [V]:
     - `inputPacket` (slot 362) for each received frame. Deliver only if it returns 1 and the `out` flag stays clear; if
-      the flag is set, neither deliver nor free ([I] the Family kept it).
+      the flag is set, the Family holds the frame and returns it later through slot 486 or frees it through 487, which
+      the awdl0 interface overrides [V].
     - `logSkywalkTxReqPacket` (slot 364) for each dequeued frame, with `isUnicast` = destination not group-addressed.
-    - `logTxCompletionPacket` (slot 360) on completion, as Apple does; its effect for awdl0 is [I].
+    - `logTxCompletionPacket` (slot 360) on completion, as Apple does. It updates per-peer TX stats and never touches
+      the Data-mode counters [V].
   - Our own queue classes are fine; Apple owns its queues too. `updateInterfaceDataStats` (slot 453) isn't used for the
     counts.
-  - Open for the W6 design: the `packet_info_tag` and `PacketSkywalkScratch` layouts [U].
+  - The design, with the per-packet layouts and the open items, is
+    [ADR-0003](ADR-0003-awdl-datapath-hooks.md) (proposed; evidence in RE-W6b).
 - **R-AWDL-HOME.** The driver accepts every channel sequence the Family sends that includes the AP's channel, DFS
   included. It refuses only channels the regulatory layer (component 5) forbids. The Family's Low Power and Infra Priority
   sequences must stick: no `Couldn't set channel sequence` and no `mismatch of channel sequence with Firmware` during an
