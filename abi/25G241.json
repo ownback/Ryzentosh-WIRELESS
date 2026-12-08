@@ -1114,6 +1114,31 @@
    "super": "IO80211InfraInterface",
    "unnamed": []
   },
+  "IO80211NetworkPacket": {
+   "kext": "IO80211Family",
+   "own": {
+    "0": "__ZN20IO80211NetworkPacketD1Ev",
+    "1": "__ZN20IO80211NetworkPacketD0Ev",
+    "49": "__ZN20IO80211NetworkPacket16prepareWithQueueEP20IOSkywalkPacketQueuejj",
+    "61": "__ZN20IO80211NetworkPacket16prepareWithQueueEP20IOSkywalkPacketQueuej",
+    "62": "__ZN20IO80211NetworkPacket17getVirtualAddressEv",
+    "63": "__ZN20IO80211NetworkPacket13getBufferSizeEv",
+    "64": "__ZN20IO80211NetworkPacket17setPktEnqueueTimeEy",
+    "65": "__ZNK20IO80211NetworkPacket17getPktEnqueueTimeEv",
+    "66": "__ZN20IO80211NetworkPacket19setFirmwareTxStatusE22IO80211NetworkTXStatus",
+    "67": "__ZN20IO80211NetworkPacket19getFirmwareTxStatusEv",
+    "68": "__ZN20IO80211NetworkPacket10setPTMModeEb",
+    "69": "__ZNK20IO80211NetworkPacket9isPTMModeEv",
+    "7": "__ZNK20IO80211NetworkPacket12getMetaClassEv",
+    "70": "__ZN20IO80211NetworkPacket25setIngressEgressTimestampEy",
+    "71": "__ZNK20IO80211NetworkPacket25getIngressEgressTimestampEv"
+   },
+   "pure": [],
+   "size": 120,
+   "slots": 72,
+   "super": "IOSkywalkNetworkPacket",
+   "unnamed": []
+  },
   "IO80211SkywalkInterface": {
    "kext": "IO80211Family",
    "own": {

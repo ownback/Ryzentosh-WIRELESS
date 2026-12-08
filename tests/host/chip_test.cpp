@@ -39,7 +39,8 @@ static void le(Bytes &b, size_t at, uint32_t v)
 template <class Parse> static auto exact(const Bytes &image, size_t size, Parse parse)
 {
     auto *copy = static_cast<uint8_t *>(std::malloc(size ? size : 1));
-    std::memcpy(copy, image.data(), size);
+    if (size) /* an empty vector may have no data(): memcpy needs a valid pointer even for 0 bytes */
+        std::memcpy(copy, image.data(), size);
     auto result = parse(copy, size);
     std::free(copy);
     return result;

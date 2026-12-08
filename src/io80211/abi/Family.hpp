@@ -27,10 +27,11 @@ class IO80211AWDLProtocol;
 class IO80211Controller;
 class IO80211InfraInterface;
 class IO80211InfraProtocol;
-class IO80211WorkQueue;
-class IOSkywalkLogicalLink;
 class IOSkywalkPacket;
 class IOSkywalkNetworkPacket;
+class IO80211NetworkPacket;
+class IO80211WorkQueue;
+class IOSkywalkLogicalLink;
 class IOSkywalkPacketBuffer;
 class IOSkywalkPacketBufferPool;
 class IOSkywalkPacketQueue;
@@ -47,7 +48,7 @@ struct IO80211FlowQueue;
 struct IO80211FlowQueueHash;
 struct IO80211InterfaceAVCAdvisory;
 struct IO80211LinkState;
-struct IO80211NetworkPacket;
+struct IO80211NetworkTXStatus;
 struct IO80211Peer;
 struct IO80211PeerManager;
 struct IOEthernetAddress;
@@ -498,12 +499,12 @@ public:
     virtual RZWUnverified reportDataPathEvents(unsigned int, void*, unsigned long, bool); // 356
     virtual RZWUnverified recordOutputPackets(TxSubmissionDequeueStats*, TxSubmissionDequeueStats*); // 357
     virtual RZWUnverified recordOutputPacket(apple80211_wme_ac, int, int); // 358
-    virtual RZWUnverified logTxPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, apple80211_wme_ac, bool); // 359
-    virtual RZWUnverified logTxCompletionPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, unsigned char*, apple80211_wme_ac, int, unsigned int, bool, bool); // 360
+    virtual void logTxPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, apple80211_wme_ac, bool); // 359
+    virtual void logTxCompletionPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, unsigned char*, apple80211_wme_ac, int, unsigned int, bool, bool); // 360
     virtual RZWUnverified recordCompletionPackets(TxCompletionEnqueueStats*, TxCompletionEnqueueStats*); // 361
-    virtual RZWUnverified inputPacket(IO80211NetworkPacket*, packet_info_tag*, ether_header*, bool*, bool); // 362
+    virtual bool inputPacket(IO80211NetworkPacket*, packet_info_tag*, ether_header*, bool*, bool); // 362
     virtual RZWUnverified forwardInfraRelayPackets(IO80211NetworkPacket*, ether_header*); // 363
-    virtual RZWUnverified logSkywalkTxReqPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, unsigned char*, apple80211_wme_ac, bool); // 364
+    virtual void logSkywalkTxReqPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, unsigned char*, apple80211_wme_ac, bool); // 364
     virtual RZWUnverified pendingPackets(unsigned char); // 365
     virtual RZWUnverified packetSpace(unsigned char); // 366
     virtual RZWUnverified isChipInterfaceReady(); // 367
@@ -629,10 +630,10 @@ public:
     virtual RZWUnverified setMulticastAddresses(ether_addr const*, unsigned int) override; // 337
     virtual RZWUnverified createPeerManager() override; // 353
     virtual RZWUnverified postMessage(unsigned int, void*, unsigned long, bool) override; // 355
-    virtual RZWUnverified logTxPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, apple80211_wme_ac, bool) override; // 359
-    virtual RZWUnverified logTxCompletionPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, unsigned char*, apple80211_wme_ac, int, unsigned int, bool, bool) override; // 360
-    virtual RZWUnverified inputPacket(IO80211NetworkPacket*, packet_info_tag*, ether_header*, bool*, bool) override; // 362
-    virtual RZWUnverified logSkywalkTxReqPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, unsigned char*, apple80211_wme_ac, bool) override; // 364
+    virtual void logTxPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, apple80211_wme_ac, bool) override; // 359
+    virtual void logTxCompletionPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, unsigned char*, apple80211_wme_ac, int, unsigned int, bool, bool) override; // 360
+    virtual bool inputPacket(IO80211NetworkPacket*, packet_info_tag*, ether_header*, bool*, bool) override; // 362
+    virtual void logSkywalkTxReqPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, unsigned char*, apple80211_wme_ac, bool) override; // 364
     virtual RZWUnverified pendingPackets(unsigned char) override; // 365
     virtual RZWUnverified packetSpace(unsigned char) override; // 366
     virtual RZWUnverified linkState() override; // 369
@@ -688,8 +689,8 @@ public:
     virtual RZWUnverified p2pMulticastTx(IO80211NetworkPacket**, unsigned int); // 483
     virtual RZWUnverified p2pMulticastTx(unsigned int, bool); // 484
     virtual RZWUnverified signalMulticastPackets(unsigned int, unsigned int); // 485
-    virtual RZWUnverified sendPendingPacketsToStack(IO80211NetworkPacket**, unsigned int); // 486
-    virtual RZWUnverified freePendingPackets(IO80211NetworkPacket**, unsigned int); // 487
+    virtual void sendPendingPacketsToStack(IO80211NetworkPacket**, unsigned int); // 486
+    virtual void freePendingPackets(IO80211NetworkPacket**, unsigned int); // 487
     virtual RZWUnverified setMacAddress(ether_addr&) = 0; // 488
     virtual RZWUnverified _RESERVEDIO80211VirtualInterface0(); // 489
     virtual RZWUnverified _RESERVEDIO80211VirtualInterface1(); // 490
@@ -901,10 +902,10 @@ public:
     virtual RZWUnverified hwConfigNicProxyData(nicproxy_info_s*) override; // 341
     virtual RZWUnverified postMessage(unsigned int, void*, unsigned long, bool) override; // 355
     virtual RZWUnverified recordOutputPackets(TxSubmissionDequeueStats*, TxSubmissionDequeueStats*) override; // 357
-    virtual RZWUnverified logTxPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, apple80211_wme_ac, bool) override; // 359
-    virtual RZWUnverified logTxCompletionPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, unsigned char*, apple80211_wme_ac, int, unsigned int, bool, bool) override; // 360
+    virtual void logTxPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, apple80211_wme_ac, bool) override; // 359
+    virtual void logTxCompletionPacket(IO80211NetworkPacket*, PacketSkywalkScratch*, unsigned char*, apple80211_wme_ac, int, unsigned int, bool, bool) override; // 360
     virtual RZWUnverified recordCompletionPackets(TxCompletionEnqueueStats*, TxCompletionEnqueueStats*) override; // 361
-    virtual RZWUnverified inputPacket(IO80211NetworkPacket*, packet_info_tag*, ether_header*, bool*, bool) override; // 362
+    virtual bool inputPacket(IO80211NetworkPacket*, packet_info_tag*, ether_header*, bool*, bool) override; // 362
     virtual RZWUnverified pendingPackets(unsigned char) override; // 365
     virtual RZWUnverified packetSpace(unsigned char) override; // 366
     virtual RZWUnverified isDebounceOnGoing() override; // 368
@@ -1159,36 +1160,6 @@ private:
 };
 static_assert(sizeof(IO80211InfraProtocol) == kRZWSize_IO80211InfraProtocol, "IO80211InfraProtocol: instance size");
 
-enum { kRZWSize_IO80211WorkQueue = 80 };
-class IO80211WorkQueue : public IOWorkLoop {
-    OSDeclareAbstractStructors(IO80211WorkQueue)
-public:
-    virtual IOThread getThread() const override; // 37
-    virtual void enableAllInterrupts() const override; // 44
-    virtual void disableAllInterrupts() const override; // 45
-    virtual IOReturn runAction(int (*)(OSObject*, void*, void*, void*, void*), OSObject*, void*, void*, void*, void*) override; // 52
-    virtual RZWUnverified commandSleep(void*, unsigned long long); // 63
-    virtual RZWUnverified commandWakeup(void*); // 64
-
-private:
-    uint8_t rzwStorage[kRZWSize_IO80211WorkQueue - sizeof(IOWorkLoop)];
-};
-static_assert(sizeof(IO80211WorkQueue) == kRZWSize_IO80211WorkQueue, "IO80211WorkQueue: instance size");
-
-enum { kRZWSize_IOSkywalkLogicalLink = 48 };
-class IOSkywalkLogicalLink : public OSObject {
-    OSDeclareAbstractStructors(IOSkywalkLogicalLink)
-public:
-    struct LogicalLinkUpdateInfo_t;
-    virtual void free() override; // 18
-    virtual RZWUnverified setEnable(bool); // 35
-    virtual RZWUnverified updateLogicalLink(IOSkywalkLogicalLink::LogicalLinkUpdateInfo_t*); // 36
-
-private:
-    uint8_t rzwStorage[kRZWSize_IOSkywalkLogicalLink - sizeof(OSObject)];
-};
-static_assert(sizeof(IOSkywalkLogicalLink) == kRZWSize_IOSkywalkLogicalLink, "IOSkywalkLogicalLink: instance size");
-
 enum { kRZWSize_IOSkywalkPacket = 112 };
 class IOSkywalkPacket : public IOCommand {
     OSDeclareAbstractStructors(IOSkywalkPacket)
@@ -1240,6 +1211,58 @@ private:
     uint8_t rzwStorage[kRZWSize_IOSkywalkNetworkPacket - sizeof(IOSkywalkPacket)];
 };
 static_assert(sizeof(IOSkywalkNetworkPacket) == kRZWSize_IOSkywalkNetworkPacket, "IOSkywalkNetworkPacket: instance size");
+
+enum { kRZWSize_IO80211NetworkPacket = 120 };
+class IO80211NetworkPacket : public IOSkywalkNetworkPacket {
+    OSDeclareAbstractStructors(IO80211NetworkPacket)
+public:
+    virtual RZWUnverified prepareWithQueue(IOSkywalkPacketQueue*, unsigned int, unsigned int) override; // 49
+    virtual RZWUnverified prepareWithQueue(IOSkywalkPacketQueue*, unsigned int); // 61
+    virtual void * getVirtualAddress(); // 62
+    virtual RZWUnverified getBufferSize(); // 63
+    virtual RZWUnverified setPktEnqueueTime(unsigned long long); // 64
+    virtual RZWUnverified getPktEnqueueTime() const; // 65
+    virtual RZWUnverified setFirmwareTxStatus(IO80211NetworkTXStatus); // 66
+    virtual RZWUnverified getFirmwareTxStatus(); // 67
+    virtual RZWUnverified setPTMMode(bool); // 68
+    virtual RZWUnverified isPTMMode() const; // 69
+    virtual RZWUnverified setIngressEgressTimestamp(unsigned long long); // 70
+    virtual RZWUnverified getIngressEgressTimestamp() const; // 71
+
+private:
+    // no instance variables of its own
+};
+static_assert(sizeof(IO80211NetworkPacket) == kRZWSize_IO80211NetworkPacket, "IO80211NetworkPacket: instance size");
+
+enum { kRZWSize_IO80211WorkQueue = 80 };
+class IO80211WorkQueue : public IOWorkLoop {
+    OSDeclareAbstractStructors(IO80211WorkQueue)
+public:
+    virtual IOThread getThread() const override; // 37
+    virtual void enableAllInterrupts() const override; // 44
+    virtual void disableAllInterrupts() const override; // 45
+    virtual IOReturn runAction(int (*)(OSObject*, void*, void*, void*, void*), OSObject*, void*, void*, void*, void*) override; // 52
+    virtual RZWUnverified commandSleep(void*, unsigned long long); // 63
+    virtual RZWUnverified commandWakeup(void*); // 64
+
+private:
+    uint8_t rzwStorage[kRZWSize_IO80211WorkQueue - sizeof(IOWorkLoop)];
+};
+static_assert(sizeof(IO80211WorkQueue) == kRZWSize_IO80211WorkQueue, "IO80211WorkQueue: instance size");
+
+enum { kRZWSize_IOSkywalkLogicalLink = 48 };
+class IOSkywalkLogicalLink : public OSObject {
+    OSDeclareAbstractStructors(IOSkywalkLogicalLink)
+public:
+    struct LogicalLinkUpdateInfo_t;
+    virtual void free() override; // 18
+    virtual RZWUnverified setEnable(bool); // 35
+    virtual RZWUnverified updateLogicalLink(IOSkywalkLogicalLink::LogicalLinkUpdateInfo_t*); // 36
+
+private:
+    uint8_t rzwStorage[kRZWSize_IOSkywalkLogicalLink - sizeof(OSObject)];
+};
+static_assert(sizeof(IOSkywalkLogicalLink) == kRZWSize_IOSkywalkLogicalLink, "IOSkywalkLogicalLink: instance size");
 
 enum { kRZWSize_IOSkywalkPacketBuffer = 144 };
 class IOSkywalkPacketBuffer : public IOCommand {
