@@ -6,7 +6,7 @@
 
 **Replaces in the EFI (when it passes on hardware):** MtkWirelessWifi, MtkWirelessBT, BlueToolFixup. Lilu stays (the bluetoothd patch needs it).
 
-**Depends on:** Ryzentosh-EFI (delivery; the Orchestrator stages every candidate).
+**Depends on:** Ryzentosh-EFI (delivery; the PR thread's staging session stages every candidate under `tools/efi-lock`, see the shared skill's `efi-and-boot.md`).
 
 **Parity targets:** see the rows for this project in the control plane's COMPATIBILITY_MATRIX.md.
 
