@@ -1,6 +1,6 @@
 # ARCHITECTURE: Ryzentosh-WIRELESS
 
-Maintained by repo-cartographer. W2 (issue #5) only; the rest follows ADR-0001.
+Maintained by the Project Architect; the Developer updates it in the PR that changes the layout. W2 (issue #5) only; the rest follows ADR-0001.
 
 ## Components
 - `abi/25G241.json`: facts read from the KDK (class, superclass, size, vtable slot symbols). `abi/returns.json`: verified return types with evidence. `abi/sdk_private_slots.json`: four IONetworkController slots the public SDK calls reserved.
