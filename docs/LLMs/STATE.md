@@ -1,5 +1,12 @@
 # STATE: Ryzentosh-WIRELESS
 
+## 2026-12-09 — Workflow policy sync
+
+- Instruction files now follow the central ADR-0007 workflow: this component thread is led by a Project Architect; implementation, testing, and independent review are delegated as scoped roles.
+- Human issues stay in this component repository. AI-discovered cross-project issues are tracked in `ownback/Ryzentosh` and target this component.
+- Driver plans requiring Apple behavior/interface knowledge need a reverse-engineering report before planning; fresh PR threads use concise handoffs.
+- No product code, issue, PR, or hardware state was changed in this policy sync. Earlier state below is preserved as the component status snapshot.
+
 Updated: 2026-12-08 (root #18: #24 RCA, #1, v2.4.x verdict, #12, W6 RE and design) by the Project Lead (claude-opus-5-5/xhigh, profile air-continuity).
 
 ## Now (read this first)
