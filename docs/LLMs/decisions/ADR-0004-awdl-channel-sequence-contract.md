@@ -3,6 +3,7 @@
 
 Status: **proposed**. Issue: ownback/Ryzentosh#71, W6 ownback/Ryzentosh#63. Requirement: ADR-0001 R-AWDL-HOME.
 Author: Developer (claude-opus-5-5/high), 2026-12-12, from the Project Architect's #71 handoff.
+Owner review (2026-12-12): D5 and D6 approved as written; the encoding-0 check is option C, consistent strict (D2).
 Evidence: [RE-W6d](../re/RE-W6d-awdl-channel-sequence.md). Code: `src/io80211/abi/Apple80211Awdl.hpp` (types),
 `src/io80211/awdl/AwdlChannelSequence.{hpp,cpp}` (pure contract), `tests/host/awdl_channel_sequence_test.cpp`.
 
@@ -30,11 +31,10 @@ programming, component 5 (regulatory, CHANNELS_INFO) and the bench stay in W6 (#
 - Refuse with **6** only for "not in the locale": component 5 doesn't list the channel and band at any width up to
   the request (`Regulatory::grant` returns false, as `getChanSpec` returns 0). That applies to:
   - a nonzero entry that rule 2 doesn't take, in either encoding (D2);
-  - the encoding-1 fill channel (+0x9 ≠ 0xff), checked before any entry (D2, "Fill channel").
+  - the fill channel (+0x9 ≠ 0xff) in either encoding, checked before any entry (D2, "Fill channel").
 - Otherwise accept, cache, and return **0**.
 - Nothing else refuses: DFS, association state, rule 2 (the infra entry on a DFS infra channel), the Family's 0x100
-  and 0x10000 bits, several band bits, a missing band bit, the SDB bits, the bandwidth nibble of +0x4 and an
-  encoding-0 fill channel never do.
+  and 0x10000 bits, several band bits, a missing band bit, the SDB bits and the bandwidth nibble of +0x4 never do.
 - **The version check is ours, stricter than Apple.** `AppleBCMWLANProximityInterface::setAWDL_…` (0x16b436) checks
   only length and encoding and never reads +0x0 [V, re-checked, RE-W6d §4]. The peer manager's builder always
   stores 1 (0x48710) [V], so the check never fires on input from the peer manager's builder (0x48710). The Family's
@@ -110,15 +110,20 @@ its precedence rules 2-4.
   - **The encoding-0 predicate check.** Apple checks nothing in encoding 0. **We still call `grant()` on every
     nonzero encoding-0 entry, with a 20 MHz ceiling**, and return 6 when the locale doesn't have it. R-AWDL-HOME says
     we refuse only what component 5 forbids, and the radio must be able to tune what we accept. This is a deliberate
-    difference from Apple, and the owner reviews it.
+    difference from Apple; the owner chose it on 2026-12-12 and extended it to the fill channel (option C, below).
 - **Fill channel (+0x9).** 0xff means none; any other value, 0 included, is a fill channel [V].
   - **Encoding 1:** resolved before any entry (0x16ca6a-0x16ca9c, the entry loop starts at 0x16cac0) with
     `grant(fill, band, ceiling)`. The band is 5 GHz if the fill is 15 or more, else 2.4 GHz (0x16ca7e-0x16ca83);
     6 GHz can't be expressed. The ceiling is the header's request **before** the 5 GHz cap, which Apple applies
     after the fill (0x16cacb). A failed grant returns 6 (0x16ca9c → 0x16d157 → 0x16d365) and leaves the previous
     sequence. A fill of 0 fails, since getChanSpec has no channel 0 (RE-W6d §5 R8).
-  - **Encoding 0:** copied raw into the firmware command with no lookup (0x16c9db → 0x16ca1a, 0x16ca2f), so it never
-    refuses. This is inconsistent with our encoding-0 entry check above; we mirror Apple and don't add one.
+  - **Encoding 0:** Apple copies it raw into the firmware command with no lookup (0x16c9db → 0x16ca1a, 0x16ca2f) [V].
+    **We resolve it before any entry with `grant(fill, band, 20 MHz)`**, the band by the encoding-0 rule above (1-14
+    is 2.4 GHz, else 5 GHz; 6 GHz can't be expressed). A failed grant, a fill of 0 included, returns 6, keeps the
+    previous sequence and makes no entry lookup; 0xff makes no lookup. Owner decision 2026-12-12, option C: every
+    nonzero channel we accept, in either encoding, is in the locale. This is stricter than Apple, which copies
+    encoding-0 entries and the fill channel raw (0x16c9db → 0x16ca1a, 0x16ca2f; 0x16ca4b–0x16ca61). It is a
+    deliberate, recorded difference.
   - The contract keeps only the refusal. Programming the fill chanspec (Apple stores it at the firmware command's
     +0x4, 0x16ca94 [V]) is the kernel side's (W6).
 - **6 GHz (encoding 1).** A 0x2000 entry is accepted if and only if component 5 lists it, numbers above 165 included.
