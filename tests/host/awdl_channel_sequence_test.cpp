@@ -468,6 +468,132 @@ static void ac3DfsSixGhzWidth() {
     CHECK(sn.set(six) == awdl::kSeqUntunable);
 }
 
+// A14: rule 2 never refuses (0x16cc9d, 0x16cf0e). One channel, only DFS toggled: 44 isn't in the locale, the AP is on
+// it. Component 5 calls 44 DFS → rule 2, accepted at the AP's chanspec, no grant call for 44. Not DFS → rule 4 → 6.
+static void ac2RuleTwoNeverRefuses() {
+    for (Width apWidth : {Width::MHz20, Width::MHz40, Width::MHz80, Width::MHz160}) {
+        MockRegulatory reg;
+        reg.refuse = {44};
+        reg.extraDfs = {{44, Band::GHz5}};
+        MockInfra ap = apOn(44, apWidth);
+        ChannelSequence seq(reg, ap, Width::MHz80);
+        Sequence in = pattern(2, 1, 0);
+        entry(in, 0, 44, k5 | kW40);
+        entry(in, 1, 6, k24);
+        CHECK(banded(in));
+        CHECK(seq.set(in) == awdl::kSeqOk);
+        const Width want = apWidth == Width::MHz160 ? Width::MHz80 : apWidth; // capped only for 5 GHz at 160
+        CHECK(is(seq.slot(0), 44, Band::GHz5, want) && seq.slot(0).infra && seq.slot(0).dfs);
+        CHECK(is(seq.slot(1), 6, Band::GHz2, Width::MHz20));
+        for (const GrantCall &c : reg.grantCalls)
+            CHECK(c.number != 44);
+        CHECK(reg.grantCalls.size() == 1);
+        Sequence out;
+        CHECK(seq.get(&out) && sameBytes(out, in));
+    }
+    // Same channel, infra not DFS: rule 4 goes through grant and refuses.
+    MockRegulatory plain;
+    plain.refuse = {44};
+    MockInfra ap = apOn(44, Width::MHz80);
+    ChannelSequence seq(plain, ap, Width::MHz80);
+    Sequence in = pattern(1, 1, 0);
+    entry(in, 0, 44, k5 | kW40);
+    CHECK(seq.set(in) == awdl::kSeqUntunable);
+    CHECK(!seq.hasSequence());
+    CHECK(plain.grantCalls.size() == 1 && plain.grantCalls[0].number == 44);
+    // Encoding 0 has no rule 2: the infra DFS entry still goes through grant (D2's encoding-0 predicate check).
+    MockRegulatory enc0;
+    enc0.refuse = {44};
+    enc0.extraDfs = {{44, Band::GHz5}};
+    ChannelSequence s0(enc0, ap, Width::MHz80);
+    Sequence in0 = pattern(1, 0, 0);
+    entry(in0, 0, 44, 0);
+    CHECK(s0.set(in0) == awdl::kSeqUntunable);
+}
+
+// A13: the encoding-1 fill channel (+0x9, 0xff = none) is resolved with getChanSpec before the entries: band 5 GHz if
+// >= 15, else 2.4 GHz; the header's request before the 5 GHz cap as ceiling; 6 when it fails (0x16ca6a-0x16ca9c →
+// 0x16d157). Encoding 0 copies the fill raw, with no lookup (0x16c9db → 0x16ca2f).
+static void ac2FillChannel() {
+    MockInfra none;
+    Sequence out;
+    // 0xff: no fill lookup, only the entry's.
+    {
+        MockRegulatory reg;
+        ChannelSequence seq(reg, none, Width::MHz160);
+        Sequence in = pattern(1, 1, 0);
+        entry(in, 0, 6, k24);
+        CHECK(seq.set(in) == awdl::kSeqOk);
+        CHECK(reg.grantCalls.size() == 1 && reg.grantCalls[0].number == 6);
+        CHECK(seq.get(&out) && sameBytes(out, in));
+    }
+    // A tunable 5 GHz fill: one call first, ceiling the uncapped header request (nibble 0 → default 160).
+    {
+        MockRegulatory reg;
+        ChannelSequence seq(reg, none, Width::MHz160);
+        Sequence in = pattern(1, 1, 0);
+        entry(in, 0, 6, k24);
+        in.fill_channel = 149;
+        CHECK(seq.set(in) == awdl::kSeqOk);
+        CHECK(reg.grantCalls.size() == 2);
+        if (reg.grantCalls.size() == 2) {
+            CHECK(reg.grantCalls[0].number == 149 && reg.grantCalls[0].band == Band::GHz5);
+            CHECK(reg.grantCalls[0].ceiling == Width::MHz160);
+            CHECK(reg.grantCalls[1].number == 6);
+        }
+        CHECK(seq.get(&out) && sameBytes(out, in));
+    }
+    // A tunable 2.4 GHz fill (14 is the last 2.4 GHz number), ceiling the header's 40.
+    {
+        MockRegulatory reg;
+        ChannelSequence seq(reg, none, Width::MHz160);
+        Sequence in = pattern(1, 1, 0);
+        entry(in, 0, 6, k24);
+        in.fill_channel = 14;
+        in.flags = 0x02;
+        CHECK(seq.set(in) == awdl::kSeqOk);
+        CHECK(!reg.grantCalls.empty() && reg.grantCalls[0].number == 14 && reg.grantCalls[0].band == Band::GHz2 &&
+              reg.grantCalls[0].ceiling == Width::MHz40);
+        CHECK(seq.get(&out) && sameBytes(out, in));
+    }
+    // A fill not in the locale: 6, before any entry is looked at; the previous sequence stays.
+    {
+        MockRegulatory reg;
+        reg.refuse = {149};
+        ChannelSequence seq(reg, none, Width::MHz80);
+        Sequence good = pattern(1, 1, 0);
+        entry(good, 0, 6, k24);
+        CHECK(seq.set(good) == awdl::kSeqOk);
+        reg.grantCalls.clear();
+        Sequence in = good;
+        in.fill_channel = 149;
+        CHECK(seq.set(in) == awdl::kSeqUntunable);
+        CHECK(reg.grantCalls.size() == 1 && reg.grantCalls[0].number == 149);
+        CHECK(seq.get(&out) && sameBytes(out, good));
+        // 15 is the first 5 GHz number: 5 GHz ch 15 isn't in the locale.
+        in.fill_channel = 15;
+        CHECK(seq.set(in) == awdl::kSeqUntunable);
+        CHECK(reg.grantCalls.back().number == 15 && reg.grantCalls.back().band == Band::GHz5);
+        // Only 0xff means none: fill 0 goes to getChanSpec, which has no channel 0 (R8).
+        in.fill_channel = 0;
+        CHECK(seq.set(in) == awdl::kSeqUntunable);
+        CHECK(reg.grantCalls.back().number == 0);
+        CHECK(seq.get(&out) && sameBytes(out, good));
+    }
+    // Encoding 0: the fill is copied raw, never looked up, even when the locale lacks it.
+    {
+        MockRegulatory reg;
+        reg.refuse = {149};
+        ChannelSequence seq(reg, none, Width::MHz80);
+        Sequence in = pattern(1, 0, 0);
+        entry(in, 0, 6, 0);
+        in.fill_channel = 149;
+        CHECK(seq.set(in) == awdl::kSeqOk);
+        CHECK(reg.grantCalls.size() == 1 && reg.grantCalls[0].number == 6);
+        CHECK(seq.get(&out) && sameBytes(out, in));
+    }
+}
+
 static uint8_t indexOf(const ChannelSequence &s, uint32_t awSeq) {
     uint8_t i = 0xee;
     CHECK(s.slotIndex(awSeq, &i));
@@ -614,6 +740,8 @@ int main() {
     ac1BenchVector();
     ac2Refusals();
     ac2EncodingZero();
+    ac2RuleTwoNeverRefuses();
+    ac2FillChannel();
     ac3DfsSixGhzWidth();
     ac4Index();
     ac4Echo();
