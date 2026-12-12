@@ -86,9 +86,11 @@ its precedence rules 2-4.
 - **Encoding 0 (channel numbers).**
   - Apple copies only the low byte of each channel number into the firmware command and ignores the entry flags
     (0x16ca4b-0x16ca61) [V].
-  - The band comes from the channel number only, by the Family's own rule: 1-14 is 2.4 GHz, anything else 5 GHz
-    (Family `setChannelSequenceUnconditional` 0x4878f-0x487ad, "1-14 and not 0x2000") [V]. **6 GHz can't be
-    expressed** in encoding 0. The request is 20 MHz.
+  - The band comes from the channel number only: 1-14 is 2.4 GHz, anything else 5 GHz. **6 GHz can't be
+    expressed in encoding 0**, and the request is 20 MHz. The source is the Family's "1-14 and not 0x2000" test
+    in `setChannelSequenceUnconditional` (0x4878f-0x487ad). The instructions are [V], but that code only sets a flag
+    whose reader is untraced, and Apple's driver sends the raw byte without assigning a band. Using the test as our
+    band rule is therefore [I].
   - **The encoding-0 predicate check.** Apple checks nothing in encoding 0. **We still call `grant()` on every
     nonzero encoding-0 entry, with a 20 MHz ceiling**, and return 6 when the locale doesn't have it. R-AWDL-HOME says
     we refuse only what component 5 forbids, and the radio must be able to tune what we accept. This is a deliberate

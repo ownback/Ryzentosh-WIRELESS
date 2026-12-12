@@ -5,7 +5,7 @@
 // Family's mangled symbols use (slots 514/540 take apple80211_awdl_sync_channel_sequence*; monitorTimeline and
 // logAWStart take apple80211_availability_window_start*), so a translation unit that includes this header next to
 // the generated Family.hpp sees the complete types behind its forward declarations.
-// Field names are ours [I] unless a note says otherwise; offsets and sizes are [V] (RE-W6d §2, §5).
+// Field names are ours [I] unless a note says otherwise; offsets and sizes are [V] (RE-W6d §2, §3; unknown names in §6).
 #ifndef RZW_ABI_APPLE80211_AWDL_HPP
 #define RZW_ABI_APPLE80211_AWDL_HPP
 

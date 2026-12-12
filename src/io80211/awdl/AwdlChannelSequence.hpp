@@ -128,13 +128,13 @@ public:
     // Slot 540. Returns kSeqOk, kSeqInvalid or kSeqUntunable. A refusal leaves the previous sequence in place.
     int set(const apple80211_awdl_sync_channel_sequence &in);
     // Slot 514: the cached input, byte for byte. False when nothing is cached (the kernel side then returns
-    // kIOReturnUnsupported, which the Family accepts, RE-W6d §6).
+    // kIOReturnUnsupported, which the Family accepts, RE-W6d §1 item 6).
     bool get(apple80211_awdl_sync_channel_sequence *out) const;
 
     bool hasSequence() const { return cached_; }
     // Coded length (+0x5) of the cached sequence; 0 when nothing is cached.
     uint8_t length() const { return cached_ ? raw_.length : 0; }
-    // length × (step + 1) × (duplicate + 1): the Family's logged "length" (RE-W6d §3). 0 when nothing is cached.
+    // length × (step + 1) × (duplicate + 1): the Family's logged "length" (RE-W6d §1 item 3). 0 when nothing is cached.
     uint32_t expandedLength() const;
     // Resolved entry i; an off slot for i >= 32.
     const Slot &slot(uint8_t i) const;
