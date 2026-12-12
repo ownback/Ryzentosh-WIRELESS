@@ -7,8 +7,9 @@
 // on its own what the locale has or what is DFS.
 //
 // - set() accepts what AppleBCMWLAN accepts: a valid header, then every entry the locale has at some width up to the
-//   request. It refuses with 22 for a malformed header and 6 for an encoding-1 fill channel or a non-rule-2 entry that
-//   isn't in the locale. Rule 2 (the infra entry on a DFS infra channel) never refuses: a locale miss there is an off
+//   request. It refuses with 22 for a malformed header and 6 for a fill channel (either encoding) or a non-rule-2
+//   entry that isn't in the locale; in encoding 0 (entries and fill) that is stricter than Apple, by owner decision
+//   (ADR-0004 D2). Rule 2 (the infra entry on a DFS infra channel) never refuses: a locale miss there is an off
 //   slot, as in Apple (ADR-0004 D2). DFS, association, the Family's 0x100 and 0x10000 bits, a missing band bit and
 //   the SDB bits never refuse (ADR-0004 D1, D2, D6).
 // - The cache is the Family's input, byte for byte. Resolution is a separate output (D1, D4).
@@ -60,8 +61,8 @@ public:
     // the width it grants (never wider than `ceiling`) in *granted, when the locale lists this primary channel in this
     // band at some width up to `ceiling`; false when it doesn't (getChanSpec returns 0 → set() returns 6, except for
     // rule 2, where the slot is left off and set() returns 0; ADR-0004 D2). Channel 0 must return false in every band:
-    // getChanSpec fails it first (0xe5476), and set() relies on that for an encoding-1 fill channel of 0, the one
-    // path that passes 0 here (entries of 0 are off slots and never reach it).
+    // getChanSpec fails it first (0xe5476), and set() relies on that for a fill channel of 0 (either encoding), the
+    // one path that passes 0 here (entries of 0 are off slots and never reach it).
     virtual bool grant(uint32_t number, Band band, Width ceiling, Width *granted) const = 0;
     // The channel needs radar detection here. Never taken from the Family's 0x100 bit.
     virtual bool isDfs(uint32_t number, Band band) const = 0;

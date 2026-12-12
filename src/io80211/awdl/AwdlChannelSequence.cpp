@@ -128,7 +128,7 @@ int ChannelSequence::set(const apple80211_awdl_sync_channel_sequence &in) {
     if (in.version != kSeqVersion || in.length == 0 || in.length > kMaxEntries || in.encoding > kMaxEncoding)
         return kSeqInvalid;
     // The header's request: nibble 1/2/3 → 20/40/80 MHz, anything else the driver default (0x16ca02-0x16ca18).
-    // Encoding 0 doesn't use it.
+    // Encoding 0 doesn't use it, for the entries or the fill.
     Width maxRequest = defaultWidth_;
     switch (in.flags & kApple80211SeqBandwidthNibble) {
     case 1:
@@ -143,14 +143,16 @@ int ChannelSequence::set(const apple80211_awdl_sync_channel_sequence &in) {
     default:
         break;
     }
-    // The fill channel (+0x9, 0xff = none), encoding 1 only, before any entry: 5 GHz if >= 15, else 2.4 GHz, with the
-    // header's request before the 5 GHz cap as ceiling; 6 when the locale lacks it, 0 included (0x16ca6a-0x16ca9c →
-    // 0x16d157). Encoding 0 copies it raw with no lookup (0x16c9db → 0x16ca2f). Only the refusal lives
-    // here; programming the fill chanspec is the kernel side's (W6).
-    if (in.encoding != 0 && in.fill_channel != 0xff) {
+    // The fill channel (+0x9, 0xff = none), before any entry: 5 GHz if >= 15, else 2.4 GHz; 6 when the locale lacks
+    // it, 0 included. Encoding 1 asks with the header's request before the 5 GHz cap as ceiling (0x16ca6a-0x16ca9c →
+    // 0x16d157). Encoding 0 asks at 20 MHz, as for its entries: Apple copies it raw with no lookup (0x16c9db →
+    // 0x16ca2f), we don't (ADR-0004 D2, owner decision option C). Only the refusal lives here; programming the fill
+    // chanspec is the kernel side's (W6).
+    if (in.fill_channel != 0xff) {
         const Band fillBand = in.fill_channel > kLast2GHzChannel ? Band::GHz5 : Band::GHz2;
+        const Width fillCeiling = in.encoding == 0 ? Width::MHz20 : maxRequest;
         Width granted;
-        if (!regulatory_.grant(in.fill_channel, fillBand, maxRequest, &granted))
+        if (!regulatory_.grant(in.fill_channel, fillBand, fillCeiling, &granted))
             return kSeqUntunable; // the previous sequence stays
     }
     Channel ap;
