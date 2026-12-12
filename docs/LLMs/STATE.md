@@ -1,5 +1,14 @@
 # STATE: Ryzentosh-WIRELESS
 
+## 2026-12-12 — AWDL channel-sequence contract, host part (#71, PR #33)
+
+- **Branch `feat/71-awdl-chanseq-contract`, draft PR #33** (`Refs ownback/Ryzentosh#71`, `Refs ownback/Ryzentosh#63`; #71 closes with the W6 PR that passes TESTPLAN rows 12-15 on the bench). Developer claude-opus-5-5/high.
+- **ADR-0004 (proposed)** `docs/LLMs/decisions/ADR-0004-awdl-channel-sequence-contract.md`, D1-D6 and open items A1-A8; evidence **RE-W6d** `docs/LLMs/re/RE-W6d-awdl-channel-sequence.md`. ADR-0001 R-AWDL-HOME points to it.
+- **Types:** `src/io80211/abi/Apple80211Awdl.hpp`: `apple80211_channel` (12 bytes), `apple80211_awdl_sync_channel_sequence` (0x190) and `apple80211_availability_window_start` (0x24, Apple's name from the mangled `monitorTimeline`), all with `static_assert`s. The generated `Family.hpp` keeps its forward declarations (abi-fresh compares it byte for byte); a TU calling slots 514/540 includes both.
+- **Pure component** `src/io80211/awdl/AwdlChannelSequence.{hpp,cpp}` + `tests/host/awdl_channel_sequence_test.cpp` (AC1-AC5, in `make test`). Component 5 (`Regulatory`) and the AP (`InfraLink`) are injected; the event-41 builder takes only a `TunedChannel`.
+- **Re-checked in the local 25G241 copies:** Apple's set (`AppleBCMWLANProximityInterface::setAWDL_…`, CoreMac 0x16b436; the handoff said `AppleBCMWLANCoreMac::`) never reads +0x0, so our version ≠ 1 → 22 is our own stricter check (D1); the Family stores version 1 (0x48710). Event 41: the Family loads +0x0 as u32 (0x5cbb2), uses a 32-bit divisor and caps at 15 (0x5d21b); Apple's producer (0x15f756) fills +0x4..+0x17, which stay reserved/zero here (A5).
+- **Next (W6):** kernel wiring of 540/514, event-41 posting from the radio's AW start, component 5 behind `Regulatory`; bench rows 12-15. Before posting event 41, close A5. `make layout`/`make kext`/`abi-fresh` need a Mac (this PR was built on Linux).
+
 ## 2026-12-09 — Workflow policy sync
 
 - Instruction files now follow the central ADR-0007 workflow: this component thread is led by a Project Architect; implementation, testing, and independent review are delegated as scoped roles.
