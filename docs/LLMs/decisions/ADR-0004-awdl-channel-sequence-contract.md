@@ -1,4 +1,3 @@
-<!-- SPDX-License-Identifier: GPL-3.0-only -->
 # ADR-0004: AWDL channel-sequence contract (R-AWDL-HOME)
 
 Status: **proposed**. Issue: ownback/Ryzentosh#71, W6 ownback/Ryzentosh#63. Requirement: ADR-0001 R-AWDL-HOME.
@@ -78,7 +77,9 @@ from the Family's 0x100 bit. "Infra" means the entry's channel number and band e
 - `TunedChannel` has no conversion from a desired or resolved channel (`Channel`, `Slot`) or a raw
   `apple80211_channel`. The only way to make one is `TunedChannel::fromRadio`. The type system, not a comment, keeps
   the echo from faking the desired channel.
-- Payload: +0x0 the AW sequence number (u32, the counter the Family indexes with [V]); +0x18 the tuned
+- Payload: +0x0 the AW sequence number (u32, the counter the Family indexes with [V]; Apple's producer stores a
+  zero-extended 16-bit firmware counter there [V], so the kernel side echoes the radio's AW counter the same way and
+  its wrap at 65536, not a multiple of every period, belongs to A2); +0x18 the tuned
   `apple80211_channel` with band and width bits (version 1 [I]); +0x4..+0x17 zero (open items).
 - The AW counter must stay consistent with the Family's index:
   - idx = (seq mod (length × (step+1))) / (step+1), capped at 15 [V];
@@ -120,12 +121,15 @@ has the DBDC hardware to act on them is [U].
 | A6 | Whether Broadcom firmware sends AWDL frames on a DFS infra slot (would relax D5) | RE or over-the-air capture |
 | A7 | MT7922 DBDC for the SDB bits (D6) | chip RE |
 | A8 | `_channelSeqSlotTypes` rows not decoded | RE |
+| A9 | An entry with two or more band bits is refused with 6 (D2). It mirrors Apple's "no valid chanspec → 6" but is our own refusal [I], outside "only what component 5 forbids" | Project Architect |
 
 ## Consequences
 
 - `tests/host/awdl_channel_sequence_test.cpp` covers AC1-AC5 under ASan/UBSan in `make test`.
 - The complete types live in `src/io80211/abi/Apple80211Awdl.hpp`. The generated `Family.hpp` keeps its forward
-  declarations: it is generated and `abi-fresh` compares it byte for byte. A translation unit that calls slot
-  514/540 includes both headers.
+  declarations: it is generated and `abi-fresh` compares it byte for byte.
+- Slots 514/540 still return `RZWUnverified` in `Family.hpp`, so the kernel side can't override them yet. Before W6
+  wires them, `abi/returns.json` needs verified return types for both (site and receiver evidence, as ADR-0003 O8
+  gates 359/360/364), and the header is regenerated with the SDK.
 - The kernel side (W6) still has to wire slots 540/514, post event 41 from the radio's AW-start report and back
   `Regulatory`/`InfraLink` with component 5 and the infra interface. TESTPLAN row 15 (device) stays planned W6.

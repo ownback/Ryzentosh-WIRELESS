@@ -1,9 +1,8 @@
-<!-- SPDX-License-Identifier: GPL-3.0-only -->
 # RE-W6d: the AWDL channel-sequence contract between the Family and the driver (25G241)
 
 Issue: ownback/Ryzentosh#71 (R-AWDL-HOME), W6 ownback/Ryzentosh#63. Used by
 [ADR-0004](../decisions/ADR-0004-awdl-channel-sequence-contract.md).
-Source: the #71 Issue-stage handoff (reverse-engineer, claude-opus-5-5/xhigh, 2026-12-11), items 1-9 below. The PR-stage
+Source: the #71 Issue-stage handoff ([ownback/Ryzentosh#71, comment 7648554987](https://github.com/ownback/Ryzentosh/issues/71#issuecomment-7648554987); reverse-engineer, claude-opus-5-5/xhigh), items 1-9 below. The PR-stage
 Developer (claude-opus-5-5/high, 2026-12-12) re-read the rows marked "re-checked" in the same local copies.
 Build: macOS 26.7.1 **25G241**, x86_64 slices from `KDK_26.7.1_25G241`, read locally from the gitignored `temp/apple-25G241/`.
 

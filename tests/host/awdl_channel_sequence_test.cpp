@@ -232,6 +232,8 @@ static void ac2Refusals() {
                 Sequence in = benchVector(slot0);
                 in.flags = static_cast<uint8_t>(seqFlags);
                 CHECK(s.set(in) == awdl::kSeqOk);
+                // The bandwidth nibble isn't a cap: ch 44 keeps 80 MHz.
+                CHECK(is(s.slot(2), 44, Band::GHz5, Width::MHz80));
             }
     // Not associated: ch 100 is a plain DFS entry and keeps its own width.
     ChannelSequence noAp(reg, none);
