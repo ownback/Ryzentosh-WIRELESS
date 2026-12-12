@@ -6,12 +6,13 @@
 // Component 5 (regulatory) and the infra link are injected as the small interfaces below; this file never decides
 // on its own what is tunable or DFS.
 //
-// - set() accepts what AppleBCMWLAN accepts: a valid header, then every entry the radio can tune. It refuses with
-//   22 for a malformed header and 6 for an entry component 5 refuses. DFS, association, the Family's 0x100 and
-//   0x10000 bits and the SDB bits never refuse (ADR-0004 D1, D2, D6).
+// - set() accepts what AppleBCMWLAN accepts: a valid header, then every entry the locale has at some width up to the
+//   request. It refuses with 22 for a malformed header and 6 for an entry that isn't in the locale. DFS, association,
+//   the Family's 0x100 and 0x10000 bits, a missing band bit and the SDB bits never refuse (ADR-0004 D1, D2, D6).
 // - The cache is the Family's input, byte for byte. Resolution is a separate output (D1, D4).
 // - The event-41 payload is built from a TunedChannel: what the radio reports it is on, never the desired entry (D3).
-// - mayTransmit() is the AWDL TX policy on DFS entries (D5). It gates AWDL frames only.
+// - mayTransmit() is the AWDL TX policy on DFS entries (D5). It gates AWDL frames only, on the entry the radio is
+//   actually on (active()), not on the Family's capped index (desired()).
 //
 // Concurrency: none inside. The kernel side serialises set(), get() and the echo on its AWDL workloop.
 #ifndef RZW_AWDL_CHANNEL_SEQUENCE_HPP
@@ -36,6 +37,7 @@ constexpr uint8_t kMaxSlotIndex = 15; // the Family caps its index at 15 (0x5d21
 constexpr uint32_t kLast2GHzChannel = 14;
 
 enum class Band : uint8_t { GHz2, GHz5, GHz6 };
+// Ordered: a wider width compares greater. Apple's builder passes 2/3/4/5 for 20/40/80/160 to getChanSpec [I].
 enum class Width : uint8_t { MHz20, MHz40, MHz80, MHz160 };
 
 // A desired or resolved channel: what the Family asked for, after resolution.
@@ -52,8 +54,10 @@ inline bool sameChannel(const Channel &a, const Channel &b) {
 // Component 5: the regulatory layer. The kernel side backs it with the locale and CHANNELS_INFO.
 class Regulatory {
 public:
-    // The radio can tune this channel at this width here.
-    virtual bool tunable(const Channel &channel) const = 0;
+    // The locale's channel at a width up to `ceiling`, as Apple's getChanSpec (0xe5464) treats the request: true, with
+    // the width it grants (never wider than `ceiling`) in *granted, when the locale lists this primary channel in this
+    // band at some width up to `ceiling`; false when it doesn't (getChanSpec returns 0 → set() returns 6).
+    virtual bool grant(uint32_t number, Band band, Width ceiling, Width *granted) const = 0;
     // The channel needs radar detection here. Never taken from the Family's 0x100 bit.
     virtual bool isDfs(uint32_t number, Band band) const = 0;
 
@@ -64,7 +68,7 @@ protected:
 // The infra interface's association, read at set() time.
 class InfraLink {
 public:
-    // The associated AP's live channel and width; false when not associated.
+    // The associated AP's live primary channel number, band and width; false when not associated.
     virtual bool apChannel(Channel *out) const = 0;
 
 protected:
@@ -73,7 +77,7 @@ protected:
 
 // One coded entry after resolution.
 struct Slot {
-    bool off = true;   // channel 0: the radio isn't on AWDL in this slot
+    bool off = true;   // channel 0, or an encoding-1 entry with no band bit: no channel in this slot
     bool dfs = false;  // component 5 says DFS
     bool infra = false; // same channel and band as the associated AP
     Channel channel;   // resolved channel (number 0 when off)
@@ -107,7 +111,8 @@ enum class Traffic : uint8_t {
 };
 
 // ADR-0004 D5: AWDL frames are listen-only on DFS entries (infra or not) and on off slots. Infra STA frames are
-// never gated here: their DFS rules are the infra interface's, and gating them would break DFS APs.
+// never gated here: their DFS rules are the infra interface's, and gating them would break DFS APs. Pass the slot
+// from ChannelSequence::active(), or use ChannelSequence::mayTransmitAt().
 bool mayTransmit(Traffic traffic, const Slot &slot);
 inline bool mayTransmitAwdl(const Slot &slot) { return mayTransmit(Traffic::AwdlFrame, slot); }
 
@@ -116,7 +121,9 @@ uint32_t channelFlags(Band band, Width width);
 
 class ChannelSequence {
 public:
-    ChannelSequence(const Regulatory &regulatory, const InfraLink &infra);
+    // defaultWidth: the request when the header's bandwidth nibble (+0x4 & 0xf) isn't 1, 2 or 3. Apple reads it from
+    // a driver ivar (CoreMac 0x16ca12, core+0x128 → +0x408); its value is [U] (ADR-0004 open items).
+    ChannelSequence(const Regulatory &regulatory, const InfraLink &infra, Width defaultWidth);
 
     // Slot 540. Returns kSeqOk, kSeqInvalid or kSeqUntunable. A refusal leaves the previous sequence in place.
     int set(const apple80211_awdl_sync_channel_sequence &in);
@@ -129,25 +136,37 @@ public:
     uint8_t length() const { return cached_ ? raw_.length : 0; }
     // length × (step + 1) × (duplicate + 1): the Family's logged "length" (RE-W6d §3). 0 when nothing is cached.
     uint32_t expandedLength() const;
-    // Resolved entry i, i < length().
-    const Slot &slot(uint8_t i) const { return slots_[i < kMaxEntries ? i : 0]; }
+    // Resolved entry i; an off slot for i >= 32.
+    const Slot &slot(uint8_t i) const;
 
     // The Family's index for an AW sequence number: (seq mod (length × (step + 1))) / (step + 1), capped at 15
     // (0x5cbb2-0x5d226). The duplicate count doesn't enter it. False when nothing is cached.
     bool slotIndex(uint32_t awSeq, uint8_t *index) const;
-    // The resolved entry the Family expects for this AW. False when nothing is cached.
+    // The resolved entry the Family expects for this AW, at the capped index: only for the echo comparison. False
+    // when nothing is cached.
     bool desired(uint32_t awSeq, Slot *out) const;
+    // The resolved entry the radio is actually on for this AW: the same formula without the cap at 15. Use it for
+    // anything the radio does (the TX policy). False when nothing is cached.
+    bool active(uint32_t awSeq, Slot *out) const;
+    // D5 at an AW: mayTransmit() on active(awSeq). With nothing cached, AWDL frames may not be sent; infra STA frames
+    // are never gated.
+    bool mayTransmitAt(Traffic traffic, uint32_t awSeq) const;
 
     // Event-41 payload for an AW start: seq at +0x0, the tuned channel at +0x18. False, and nothing written, when
     // nothing is cached or the AW falls on an off slot (ADR-0004 open item: off-slot AW starts).
     bool buildAwStart(uint32_t awSeq, const TunedChannel &tuned, apple80211_availability_window_start *out) const;
 
 private:
-    // Resolves one entry into *out; false when component 5 refuses it.
-    bool resolve(const apple80211_channel &entry, uint8_t encoding, bool haveAp, const Channel &ap, Slot *out) const;
+    // Resolves one entry into *out; false when the locale doesn't have it (6). maxRequest is the header's request
+    // before the 5 GHz cap.
+    bool resolve(const apple80211_channel &entry, uint8_t encoding, Width maxRequest, bool haveAp, const Channel &ap,
+                 Slot *out) const;
+    // Uncapped index for an AW sequence number; false when nothing is cached.
+    bool entryIndex(uint32_t awSeq, uint32_t *index) const;
 
     const Regulatory &regulatory_;
     const InfraLink &infra_;
+    const Width defaultWidth_;
     bool cached_ = false;
     apple80211_awdl_sync_channel_sequence raw_{};
     Slot slots_[kMaxEntries];

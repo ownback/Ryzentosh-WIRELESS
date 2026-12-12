@@ -75,10 +75,10 @@ uint32_t channelFlags(Band band, Width width) {
     return flags;
 }
 
-ChannelSequence::ChannelSequence(const Regulatory &regulatory, const InfraLink &infra)
-    : regulatory_(regulatory), infra_(infra) {}
+ChannelSequence::ChannelSequence(const Regulatory &regulatory, const InfraLink &infra, Width defaultWidth)
+    : regulatory_(regulatory), infra_(infra), defaultWidth_(defaultWidth) {}
 
-bool ChannelSequence::resolve(const apple80211_channel &entry, uint8_t encoding, bool haveAp, const Channel &ap,
+bool ChannelSequence::resolve(const apple80211_channel &entry, uint8_t encoding, Width, bool haveAp, const Channel &ap,
                               Slot *out) const {
     *out = Slot();
     if (entry.channel == 0)
@@ -100,7 +100,11 @@ bool ChannelSequence::resolve(const apple80211_channel &entry, uint8_t encoding,
     } else {
         out->channel.width = widthOf(entry.flags);
     }
-    return regulatory_.tunable(out->channel);
+    Width granted;
+    if (!regulatory_.grant(out->channel.number, out->channel.band, out->channel.width, &granted))
+        return false;
+    out->channel.width = granted;
+    return true;
 }
 
 int ChannelSequence::set(const apple80211_awdl_sync_channel_sequence &in) {
@@ -109,7 +113,7 @@ int ChannelSequence::set(const apple80211_awdl_sync_channel_sequence &in) {
     Channel ap;
     const bool haveAp = infra_.apChannel(&ap);
     for (uint8_t i = 0; i < in.length; ++i)
-        if (!resolve(in.channels[i], in.encoding, haveAp, ap, &staged_[i]))
+        if (!resolve(in.channels[i], in.encoding, defaultWidth_, haveAp, ap, &staged_[i]))
             return kSeqUntunable; // the previous sequence stays
     for (uint8_t i = 0; i < kMaxEntries; ++i)
         slots_[i] = i < in.length ? staged_[i] : Slot();
@@ -138,6 +142,25 @@ bool ChannelSequence::slotIndex(uint32_t awSeq, uint8_t *index) const {
     const uint32_t i = (awSeq % (uint32_t{raw_.length} * step)) / step;
     *index = static_cast<uint8_t>(i < kMaxSlotIndex ? i : kMaxSlotIndex);
     return true;
+}
+
+const Slot &ChannelSequence::slot(uint8_t i) const { return slots_[i < kMaxEntries ? i : 0]; }
+
+bool ChannelSequence::entryIndex(uint32_t awSeq, uint32_t *index) const {
+    uint8_t i;
+    if (!slotIndex(awSeq, &i))
+        return false;
+    *index = i;
+    return true;
+}
+
+bool ChannelSequence::active(uint32_t awSeq, Slot *out) const { return desired(awSeq, out); }
+
+bool ChannelSequence::mayTransmitAt(Traffic traffic, uint32_t awSeq) const {
+    Slot s;
+    if (!active(awSeq, &s))
+        return traffic == Traffic::InfraStaFrame;
+    return mayTransmit(traffic, s);
 }
 
 bool ChannelSequence::desired(uint32_t awSeq, Slot *out) const {
