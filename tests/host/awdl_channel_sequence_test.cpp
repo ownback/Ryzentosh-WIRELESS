@@ -56,8 +56,8 @@ struct GrantCall {
     Width ceiling;
 };
 
-// Like getChanSpec (0xe5476), and as the Regulatory contract requires, channel 0 is in no band: ac2FillChannel's fill 0
-// relies on it, and mockRefusesChannelZero checks it.
+// Like getChanSpec (0xe5476), and as the Regulatory contract requires, channel 0 is in no band: the fill-0 cases in
+// ac2FillChannel and ac2FillChannelEncodingZero rely on it, and mockRefusesChannelZero checks it.
 struct MockRegulatory : awdl::Regulatory {
     bool allow6GHz = true;
     std::vector<uint32_t> refuse;                        // channel numbers not in the locale at all
@@ -563,7 +563,7 @@ static void ac2RuleTwoNeverRefuses() {
 
 // ADR-0004 D2: the encoding-1 fill channel (+0x9, 0xff = none) is resolved with getChanSpec before the entries:
 // band 5 GHz if >= 15, else 2.4 GHz; the header's request before the 5 GHz cap as ceiling; 6 when it fails
-// (0x16ca6a-0x16ca9c → 0x16d157). Encoding 0 copies the fill raw, with no lookup (0x16c9db → 0x16ca2f).
+// (0x16ca6a-0x16ca9c → 0x16d157). Encoding 0 is ac2FillChannelEncodingZero.
 static void ac2FillChannel() {
     MockInfra none;
     Sequence out;
@@ -631,22 +631,93 @@ static void ac2FillChannel() {
         CHECK(reg.grantCalls.back().number == 0);
         CHECK(seq.get(&out) && sameBytes(out, good));
     }
-    // Encoding 0: the fill is copied raw, never looked up, even when the locale lacks it.
+}
+
+// ADR-0004 D2, owner decision 2026-12-12 (option C): the encoding-0 fill channel is checked against the locale too,
+// stricter than Apple, which copies it raw (0x16c9db → 0x16ca2f). Band as for encoding-0 entries (1-14 is 2.4 GHz,
+// else 5 GHz), ceiling 20 MHz, before the entries; 6 when the locale lacks it, 0 included.
+static void ac2FillChannelEncodingZero() {
+    MockInfra none;
+    Sequence out;
+    // 0xff: no fill lookup, only the entry's.
     {
         MockRegulatory reg;
-        reg.refuse = {149};
-        ChannelSequence seq(reg, none, Width::MHz80);
+        ChannelSequence seq(reg, none, Width::MHz160);
         Sequence in = pattern(1, 0, 0);
         entry(in, 0, 6, 0);
-        in.fill_channel = 149;
         CHECK(seq.set(in) == awdl::kSeqOk);
         CHECK(reg.grantCalls.size() == 1 && reg.grantCalls[0].number == 6);
         CHECK(seq.get(&out) && sameBytes(out, in));
     }
+    // A tunable 5 GHz fill: one call first, at 20 MHz, whatever the header's nibble (40) or the default (160) say.
+    {
+        MockRegulatory reg;
+        ChannelSequence seq(reg, none, Width::MHz160);
+        Sequence in = pattern(1, 0, 0);
+        entry(in, 0, 6, 0);
+        in.fill_channel = 149;
+        in.flags = 0x02;
+        CHECK(seq.set(in) == awdl::kSeqOk);
+        CHECK(reg.grantCalls.size() == 2);
+        if (reg.grantCalls.size() == 2) {
+            CHECK(reg.grantCalls[0].number == 149 && reg.grantCalls[0].band == Band::GHz5);
+            CHECK(reg.grantCalls[0].ceiling == Width::MHz20);
+            CHECK(reg.grantCalls[1].number == 6);
+        }
+        CHECK(seq.get(&out) && sameBytes(out, in));
+    }
+    // A tunable 2.4 GHz fill: 14 is the last 2.4 GHz number.
+    {
+        MockRegulatory reg;
+        ChannelSequence seq(reg, none, Width::MHz160);
+        Sequence in = pattern(1, 0, 0);
+        entry(in, 0, 6, 0);
+        in.fill_channel = 14;
+        CHECK(seq.set(in) == awdl::kSeqOk);
+        CHECK(reg.grantCalls.size() == 2);
+        if (reg.grantCalls.size() == 2) {
+            CHECK(reg.grantCalls[0].number == 14 && reg.grantCalls[0].band == Band::GHz2);
+            CHECK(reg.grantCalls[0].ceiling == Width::MHz20);
+            CHECK(reg.grantCalls[1].number == 6);
+        }
+        CHECK(seq.get(&out) && sameBytes(out, in));
+    }
+    // A fill not in the locale: 6, no entry lookups; the previous sequence, its slots and GET stay.
+    {
+        MockRegulatory reg;
+        reg.refuse = {149};
+        ChannelSequence seq(reg, none, Width::MHz80);
+        Sequence good = pattern(1, 0, 0);
+        entry(good, 0, 44, 0);
+        CHECK(seq.set(good) == awdl::kSeqOk);
+        reg.grantCalls.clear();
+        reg.dfsCalls.clear();
+        Sequence in = pattern(1, 0, 0);
+        entry(in, 0, 6, 0);
+        in.fill_channel = 149;
+        CHECK(seq.set(in) == awdl::kSeqUntunable);
+        CHECK(reg.grantCalls.size() == 1 && reg.grantCalls[0].number == 149 &&
+              reg.grantCalls[0].band == Band::GHz5 && reg.grantCalls[0].ceiling == Width::MHz20);
+        CHECK(reg.dfsCalls.empty());
+        CHECK(seq.get(&out) && sameBytes(out, good));
+        CHECK(is(seq.slot(0), 44, Band::GHz5, Width::MHz20));
+        // 15 is the first 5 GHz number: 5 GHz ch 15 isn't in the locale.
+        reg.grantCalls.clear();
+        in.fill_channel = 15;
+        CHECK(seq.set(in) == awdl::kSeqUntunable);
+        CHECK(reg.grantCalls.size() == 1 && reg.grantCalls[0].number == 15 && reg.grantCalls[0].band == Band::GHz5);
+        // Only 0xff means none: fill 0 goes to grant(), which refuses channel 0 by contract.
+        reg.grantCalls.clear();
+        in.fill_channel = 0;
+        CHECK(seq.set(in) == awdl::kSeqUntunable);
+        CHECK(reg.grantCalls.size() == 1 && reg.grantCalls[0].number == 0);
+        CHECK(seq.get(&out) && sameBytes(out, good));
+        CHECK(is(seq.slot(0), 44, Band::GHz5, Width::MHz20));
+    }
 }
 
 // The Regulatory contract: grant() refuses channel 0 in every band at every ceiling (getChanSpec 0xe5476). The fill-0
-// refusal in ac2FillChannel rests on this, so the mock must honour it.
+// refusals in ac2FillChannel and ac2FillChannelEncodingZero rest on this, so the mock must honour it.
 static void mockRefusesChannelZero() {
     MockRegulatory reg;
     for (Band b : {Band::GHz2, Band::GHz5, Band::GHz6})
@@ -921,6 +992,7 @@ int main() {
     ac2EncodingZero();
     ac2RuleTwoNeverRefuses();
     ac2FillChannel();
+    ac2FillChannelEncodingZero();
     mockRefusesChannelZero();
     ac3DfsSixGhzWidth();
     ac3HeaderNibble();
