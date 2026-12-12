@@ -60,6 +60,7 @@ struct MockRegulatory : awdl::Regulatory {
     bool allow6GHz = true;
     std::vector<uint32_t> refuse;                        // channel numbers not in the locale at all
     std::vector<std::pair<uint32_t, Band>> extraDfs;     // more DFS channels, e.g. a 6 GHz one
+    std::vector<std::pair<uint32_t, Width>> narrow;      // channels the locale lists only up to this width
     mutable std::vector<GrantCall> grantCalls;
     mutable std::vector<uint32_t> dfsCalls;
 
@@ -77,7 +78,10 @@ struct MockRegulatory : awdl::Regulatory {
         }
         return false;
     }
-    static Width widest(uint32_t number, Band band) {
+    Width widest(uint32_t number, Band band) const {
+        for (const auto &n : narrow)
+            if (n.first == number)
+                return n.second;
         if (band == Band::GHz2 || (band == Band::GHz5 && number == 165))
             return Width::MHz20;
         return Width::MHz160;
@@ -468,10 +472,11 @@ static void ac3DfsSixGhzWidth() {
     CHECK(sn.set(six) == awdl::kSeqUntunable);
 }
 
-// ADR-0004 D2: rule 2 never refuses (0x16cca5, 0x16cf19). One channel, only DFS toggled: 44 isn't in the locale,
-// the AP is on it. Component 5 calls 44 DFS → rule 2, accepted at the AP's chanspec, no grant call for 44. Not DFS →
-// rule 4 → 6.
+// ADR-0004 D2: rule 2 asks component 5 like Apple, with the AP's channel and band and the AP's width as ceiling, capped
+// at 80 MHz for a 5 GHz AP at 160 before the call (0x16cc56-0x16cc98, else 0x16ceaa-0x16cec5). It never refuses:
+// Apple stores the result unchecked (0x16cca5, 0x16cf19), so a locale miss is an empty slot and set() returns 0.
 static void ac2RuleTwoNeverRefuses() {
+    // Not in the locale: 44 is refused, component 5 calls it DFS, the AP is on it. Accepted, slot 0 empty.
     for (Width apWidth : {Width::MHz20, Width::MHz40, Width::MHz80, Width::MHz160}) {
         MockRegulatory reg;
         reg.refuse = {44};
@@ -483,14 +488,54 @@ static void ac2RuleTwoNeverRefuses() {
         entry(in, 1, 6, k24);
         CHECK(banded(in));
         CHECK(seq.set(in) == awdl::kSeqOk);
-        const Width want = apWidth == Width::MHz160 ? Width::MHz80 : apWidth; // capped only for 5 GHz at 160
-        CHECK(is(seq.slot(0), 44, Band::GHz5, want) && seq.slot(0).infra && seq.slot(0).dfs);
+        CHECK(seq.hasSequence());
+        const Slot &s0 = seq.slot(0);
+        CHECK(s0.off && !s0.dfs && !s0.infra && s0.channel.number == 0);
+        CHECK(!awdl::mayTransmitAwdl(s0) && !seq.mayTransmitAt(Traffic::AwdlFrame, 0));
+        CHECK(seq.mayTransmitAt(Traffic::InfraStaFrame, 0));
+        apple80211_availability_window_start p;
+        CHECK(!seq.buildAwStart(0, TunedChannel::fromRadio(44, Band::GHz5, Width::MHz80), &p)); // no payload
         CHECK(is(seq.slot(1), 6, Band::GHz2, Width::MHz20));
-        for (const GrantCall &c : reg.grantCalls)
-            CHECK(c.number != 44);
-        CHECK(reg.grantCalls.size() == 1);
+        // One grant call for 44: the AP's channel and band, the ceiling capped only for 5 GHz at 160.
+        const Width ceiling = apWidth == Width::MHz160 ? Width::MHz80 : apWidth;
+        CHECK(reg.grantCalls.size() == 2);
+        if (reg.grantCalls.size() == 2)
+            CHECK(reg.grantCalls[0].number == 44 && reg.grantCalls[0].band == Band::GHz5 &&
+                  reg.grantCalls[0].ceiling == ceiling);
         Sequence out;
         CHECK(seq.get(&out) && sameBytes(out, in));
+    }
+    // In the locale with a narrower grant: AP on 100 at 80, the locale lists 100 only up to 40 → 40.
+    {
+        MockRegulatory reg;
+        reg.narrow = {{100, Width::MHz40}};
+        MockInfra ap = apOn(100, Width::MHz80);
+        ChannelSequence seq(reg, ap, Width::MHz80);
+        const Sequence in = benchVector(k5 | kW80);
+        CHECK(seq.set(in) == awdl::kSeqOk);
+        CHECK(is(seq.slot(0), 100, Band::GHz5, Width::MHz40) && seq.slot(0).infra && seq.slot(0).dfs);
+        CHECK(!reg.grantCalls.empty() && reg.grantCalls[0].number == 100 && reg.grantCalls[0].ceiling == Width::MHz80);
+    }
+    // AP at 160: on 5 GHz the cap comes first and the ceiling is 80 (0x16cc79 movl $0x4 → 0x16cc98); on 6 GHz the
+    // AP's own 160 is the ceiling (0x16ceae → 0x16cec5).
+    {
+        MockRegulatory reg;
+        MockInfra ap = apOn(100, Width::MHz160);
+        ChannelSequence seq(reg, ap, Width::MHz80);
+        CHECK(seq.set(benchVector(k5 | kW160)) == awdl::kSeqOk);
+        CHECK(is(seq.slot(0), 100, Band::GHz5, Width::MHz80));
+        CHECK(!reg.grantCalls.empty() && reg.grantCalls[0].number == 100 && reg.grantCalls[0].band == Band::GHz5 &&
+              reg.grantCalls[0].ceiling == Width::MHz80);
+        MockRegulatory reg6;
+        reg6.extraDfs = {{37, Band::GHz6}};
+        MockInfra ap37 = apOn(37, Width::MHz160, Band::GHz6);
+        ChannelSequence s37(reg6, ap37, Width::MHz20);
+        Sequence six = pattern(1, 1, 0);
+        entry(six, 0, 37, k6 | kW20);
+        CHECK(s37.set(six) == awdl::kSeqOk);
+        CHECK(is(s37.slot(0), 37, Band::GHz6, Width::MHz160));
+        CHECK(reg6.grantCalls.size() == 1 && reg6.grantCalls[0].band == Band::GHz6 &&
+              reg6.grantCalls[0].ceiling == Width::MHz160);
     }
     // Same channel, infra not DFS: rule 4 goes through grant and refuses.
     MockRegulatory plain;
