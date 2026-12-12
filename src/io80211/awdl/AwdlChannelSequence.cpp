@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // AWDL channel-sequence contract (ADR-0004 D1-D6). Written from RE-W6d's offsets and prose; no Apple code.
+// D2's rules cite the CoreMac 25G241 addresses they mirror (RE-W6d §5).
 #include "AwdlChannelSequence.hpp"
 
 namespace rzw {
@@ -7,30 +8,26 @@ namespace awdl {
 
 namespace {
 
-constexpr uint32_t kBandBits = kApple80211ChanBand2GHz | kApple80211ChanBand5GHz | kApple80211ChanBand6GHz;
+// 0x4000 is read with the 80 and 160 MHz bits by Apple's DFS rule (0x16cde7, mask 0x4c00); its name is [U].
+constexpr uint32_t kWideBits = kApple80211ChanWidth80 | kApple80211ChanWidth160 | 0x4000u;
+constexpr uint32_t kNarrowBits = kApple80211ChanWidth20 | kApple80211ChanWidth40;
+constexpr Slot kOffSlot{}; // slot(i) past the 32 entries: constant-initialised, no guarded static in the kext
 
-// D2: one band bit decides; none falls back to the number (<= 14 is 2.4 GHz); 6 GHz only through 0x2000.
-// False for two or more band bits: no valid channel.
-bool bandOf(const apple80211_channel &entry, Band *band) {
-    switch (entry.flags & kBandBits) {
-    case kApple80211ChanBand2GHz:
-        *band = Band::GHz2;
-        return true;
-    case kApple80211ChanBand5GHz:
+// D2, encoding 1: 0x10 first, then 0x8, then 0x2000 (0x16cb43-0x16cb68). Several band bits never refuse. False for
+// none: "has no band info", an empty slot.
+bool bandOf(uint32_t flags, Band *band) {
+    if (flags & kApple80211ChanBand5GHz)
         *band = Band::GHz5;
-        return true;
-    case kApple80211ChanBand6GHz:
+    else if (flags & kApple80211ChanBand2GHz)
+        *band = Band::GHz2;
+    else if (flags & kApple80211ChanBand6GHz)
         *band = Band::GHz6;
-        return true;
-    case 0:
-        *band = entry.channel <= kLast2GHzChannel ? Band::GHz2 : Band::GHz5;
-        return true;
-    default:
+    else
         return false;
-    }
+    return true;
 }
 
-// Widest width bit set; 20 MHz without one.
+// Rule 1's width: 0x800 → 160, 0x400 → 80, 0x4 → 40, else 20 (0x16cd31-0x16cd55).
 Width widthOf(uint32_t flags) {
     if (flags & kApple80211ChanWidth160)
         return Width::MHz160;
@@ -39,6 +36,11 @@ Width widthOf(uint32_t flags) {
     if (flags & kApple80211ChanWidth40)
         return Width::MHz40;
     return Width::MHz20;
+}
+
+// The request for rules 3 and 4: the header's, capped at 80 MHz on 5 GHz only (0x16cacb, used at 0x16cbde).
+Width bandRequest(Width maxRequest, Band band) {
+    return band == Band::GHz5 && maxRequest > Width::MHz80 ? Width::MHz80 : maxRequest;
 }
 
 } // namespace
@@ -78,42 +80,68 @@ uint32_t channelFlags(Band band, Width width) {
 ChannelSequence::ChannelSequence(const Regulatory &regulatory, const InfraLink &infra, Width defaultWidth)
     : regulatory_(regulatory), infra_(infra), defaultWidth_(defaultWidth) {}
 
-bool ChannelSequence::resolve(const apple80211_channel &entry, uint8_t encoding, Width, bool haveAp, const Channel &ap,
-                              Slot *out) const {
+bool ChannelSequence::resolve(const apple80211_channel &entry, uint8_t encoding, Width maxRequest, bool haveAp,
+                              const Channel &ap, Slot *out) const {
     *out = Slot();
     if (entry.channel == 0)
-        return true; // off slot: no predicate call (D2)
+        return true; // off slot: no predicate call (0x16cb30)
     Band band;
-    if (!bandOf(entry, &band))
-        return false;
+    Width request;
+    if (encoding == 0) {
+        // Channel numbers: Apple sends them unchecked and ignores the flags (0x16ca4b-0x16ca61). The band follows the
+        // Family's own rule, 1-14 is 2.4 GHz (0x4878f-0x487ad); 6 GHz can't be expressed. We still ask component 5,
+        // at 20 MHz (D2, the encoding-0 predicate check).
+        band = entry.channel <= kLast2GHzChannel ? Band::GHz2 : Band::GHz5;
+        request = Width::MHz20;
+    } else if (!bandOf(entry.flags, &band)) {
+        return true; // no band info: an empty slot, accepted (0x16cb6e → 0x16ce88)
+    }
     out->off = false;
     out->channel.number = entry.channel;
     out->channel.band = band;
     out->dfs = regulatory_.isDfs(entry.channel, band);
     out->infra = haveAp && ap.number == entry.channel && ap.band == band;
-    if (encoding == 0) {
-        out->channel.width = Width::MHz20; // channel numbers: 20 MHz, whatever bits the entry carries
-    } else if (!(entry.flags & kApple80211ChanFamilyBandwidth) && out->infra && out->dfs) {
-        out->channel = ap; // the AP's live channel, capped at 80 MHz
-        if (out->channel.width == Width::MHz160)
-            out->channel.width = Width::MHz80;
-    } else {
-        out->channel.width = widthOf(entry.flags);
+    if (encoding != 0) {
+        if (entry.flags & kApple80211ChanFamilyBandwidth) {
+            request = widthOf(entry.flags); // rule 1: the entry's width, uncapped
+        } else if (out->infra && out->dfs) {
+            // Rule 2: the AP's live channel and width, capped at 80 MHz only for a 5 GHz AP at 160 (0x16cc56-0x16cc79).
+            // Apple's "XZ" country alternative isn't coded (ADR-0004 open items).
+            request = ap.band == Band::GHz5 && ap.width >= Width::MHz160 ? Width::MHz80 : ap.width;
+        } else if (out->dfs && (entry.flags & kNarrowBits) && !(entry.flags & kWideBits)) {
+            // Rule 3: a DFS entry keeps a 20 or 40 MHz bit (0x16cde3-0x16ce0b).
+            request = entry.flags & kApple80211ChanWidth40 ? Width::MHz40 : Width::MHz20;
+        } else {
+            request = bandRequest(maxRequest, band); // rules 3 (wide or no width bit) and 4: the header's request
+        }
     }
-    Width granted;
-    if (!regulatory_.grant(out->channel.number, out->channel.band, out->channel.width, &granted))
-        return false;
-    out->channel.width = granted;
-    return true;
+    // getChanSpec treats the request as a ceiling and grants the locale's width up to it (0xe5464).
+    return regulatory_.grant(entry.channel, band, request, &out->channel.width);
 }
 
 int ChannelSequence::set(const apple80211_awdl_sync_channel_sequence &in) {
     if (in.version != kSeqVersion || in.length == 0 || in.length > kMaxEntries || in.encoding > kMaxEncoding)
         return kSeqInvalid;
+    // The header's request: nibble 1/2/3 → 20/40/80 MHz, anything else the driver default (0x16ca02-0x16ca18).
+    // Encoding 0 doesn't use it.
+    Width maxRequest = defaultWidth_;
+    switch (in.flags & 0xf) {
+    case 1:
+        maxRequest = Width::MHz20;
+        break;
+    case 2:
+        maxRequest = Width::MHz40;
+        break;
+    case 3:
+        maxRequest = Width::MHz80;
+        break;
+    default:
+        break;
+    }
     Channel ap;
     const bool haveAp = infra_.apChannel(&ap);
     for (uint8_t i = 0; i < in.length; ++i)
-        if (!resolve(in.channels[i], in.encoding, defaultWidth_, haveAp, ap, &staged_[i]))
+        if (!resolve(in.channels[i], in.encoding, maxRequest, haveAp, ap, &staged_[i]))
             return kSeqUntunable; // the previous sequence stays
     for (uint8_t i = 0; i < kMaxEntries; ++i)
         slots_[i] = i < in.length ? staged_[i] : Slot();
@@ -136,25 +164,30 @@ uint32_t ChannelSequence::expandedLength() const {
 }
 
 bool ChannelSequence::slotIndex(uint32_t awSeq, uint8_t *index) const {
-    if (!cached_ || raw_.length == 0)
+    uint32_t i;
+    if (!entryIndex(awSeq, &i))
         return false;
-    const uint32_t step = uint32_t{raw_.step_count} + 1;
-    const uint32_t i = (awSeq % (uint32_t{raw_.length} * step)) / step;
     *index = static_cast<uint8_t>(i < kMaxSlotIndex ? i : kMaxSlotIndex);
     return true;
 }
 
-const Slot &ChannelSequence::slot(uint8_t i) const { return slots_[i < kMaxEntries ? i : 0]; }
+const Slot &ChannelSequence::slot(uint8_t i) const { return i < kMaxEntries ? slots_[i] : kOffSlot; }
 
 bool ChannelSequence::entryIndex(uint32_t awSeq, uint32_t *index) const {
-    uint8_t i;
-    if (!slotIndex(awSeq, &i))
+    if (!cached_ || raw_.length == 0)
         return false;
-    *index = i;
+    const uint32_t step = uint32_t{raw_.step_count} + 1;
+    *index = (awSeq % (uint32_t{raw_.length} * step)) / step;
     return true;
 }
 
-bool ChannelSequence::active(uint32_t awSeq, Slot *out) const { return desired(awSeq, out); }
+bool ChannelSequence::active(uint32_t awSeq, Slot *out) const {
+    uint32_t i;
+    if (!entryIndex(awSeq, &i))
+        return false;
+    *out = slots_[i]; // i < length <= 32
+    return true;
+}
 
 bool ChannelSequence::mayTransmitAt(Traffic traffic, uint32_t awSeq) const {
     Slot s;
