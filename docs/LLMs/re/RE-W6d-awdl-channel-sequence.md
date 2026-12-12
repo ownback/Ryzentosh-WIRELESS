@@ -5,7 +5,8 @@ Issue: ownback/Ryzentosh#71 (R-AWDL-HOME), W6 ownback/Ryzentosh#63. Used by
 [ADR-0004](../decisions/ADR-0004-awdl-channel-sequence-contract.md).
 Source: the #71 Issue-stage handoff ([ownback/Ryzentosh#71, comment 7648554987](https://github.com/ownback/Ryzentosh/issues/71#issuecomment-7648554987); reverse-engineer, claude-opus-5-5/xhigh), items 1-9 below. The PR-stage
 Developer (claude-opus-5-5/high, 2026-12-12) re-read the rows marked "re-checked" in the same local copies. In review
-round 1 the same Developer disassembled the builder and `getChanSpec` again (§5). **§5 supersedes the #71 handoff's
+round 1 the same Developer disassembled the builder and `getChanSpec` again (§5); in round 2 it re-read rule 2's
+getChanSpec calls and the fill-channel path (§5, "Other behaviour"). **§5 supersedes the #71 handoff's
 item 8 summary** of the entry rules and its precedence rules 2-4.
 Build: macOS 26.7.1 **25G241**, x86_64 slices from `KDK_26.7.1_25G241`, read locally from the gitignored `temp/apple-25G241/`.
 
@@ -22,7 +23,7 @@ No Apple code is reproduced here: only symbol names, addresses, offsets, constan
 
 - The Family builds AWDL channel sequences without any DFS gate and puts the associated AP's channel in them as is,
   DFS included. Apple's driver accepts a DFS chanspec. It refuses only a malformed header (22), a failed allocation (12)
-  or an entry with no valid chanspec in the locale (6). [V]
+  or an entry outside rule 2 or an encoding-1 fill channel with no valid chanspec in the locale (6). [V]
 - The loop that keeps the sequence programmed is driven by the AW-start echo (event 41), not by GET. If the echoed
   channel differs from the desired entry at the Family's index, the Family counts a mismatch and forces a reprogram
   about once a second. [V]
@@ -40,7 +41,7 @@ No Apple code is reproduced here: only symbol names, addresses, offsets, constan
 | 5 | The driver posts `APPLE80211_M_AWDL_AVAILABILITY_WINDOW_START` (41) with a 0x24-byte payload (§3). The Family computes idx = (seq mod (len × (step+1))) / (step+1), capped at 15. `sanityCheckAWStart` (0x5f1de) counts a mismatch when the channel differs from desired[idx] or the band bits (flags & 0x2018) differ; `monitorAWDLState` (0x6b79c) then forces a reprogram | Family `reportDataPathEvents` case 41 (0x5cb2e) | [V] |
 | 6 | GET (slot 514) is reached only from the user client. A difference there is only logged, and 0xe00002c7 (kIOReturnUnsupported) is an acceptable fallback | Family 0xf8fc4, 0x9c7bc | [V] |
 | 7 | The Family builds sequences without DFS gating. Slot types copy the infra channel as is (`infraAllowedForNonRealtimeCases`, `addInfraToMinimumChannelSequence`; the latter excludes 6 GHz infra). `processAWDLDFSChannelSequence` (0x97466) runs just before the send and removes nothing: it adds 0x100 to entries that CHANNELS_INFO (0xcf) or COUNTRY_CHANNELS_INFO (0x17b) mark DFS, and for the DFS entry equal to the associated infra channel it adds the infra's bandwidth (0x400 = 80 MHz) and 0x10000. DFS proxy and `isDFSChannelUsageAllowed` apply only to realtime (AirPlay) | Family 0x723aa, 0x59540, 0x72ef6 | [V] |
-| 8 | Apple's set accepts DFS. It returns 22 if the length isn't 1-32 or the encoding is 2 or more, 12 on allocation failure. Flags & 0x30 take the SDB path. Otherwise `buildAWDLChanSequence` sends iovar `awdl_chan_seq` asynchronously, caches the struct and returns 0 without waiting for firmware; it returns 6 if an entry has no chanspec in the locale at a width up to its request (`getChanSpec` 0xe5464, which never checks DFS or radar). The per-entry rules are in §5 | CoreMac 0x16b436 (§4), 0x16c8bc (§5) | [V] |
+| 8 | Apple's set accepts DFS. It returns 22 if the length isn't 1-32 or the encoding is 2 or more, 12 on allocation failure. Flags & 0x30 take the SDB path. Otherwise `buildAWDLChanSequence` sends iovar `awdl_chan_seq` asynchronously, caches the struct and returns 0 without waiting for firmware; it returns 6 if an entry outside rule 2, or the encoding-1 fill channel, has no chanspec in the locale at a width up to its request (`getChanSpec` 0xe5464, which never checks DFS or radar). The per-entry rules are in §5 | CoreMac 0x16b436 (§4), 0x16c8bc (§5) | [V] |
 | 9 | Apple's AW-start echo converts the firmware AW-start event to event 41 | CoreMac `AppleBCMWLANProximityInterface::handleAvailabilityWindowStart` 0x15f756 (§3) | [V] |
 
 ## 2. The sequence struct (0x190 bytes)
@@ -127,10 +128,24 @@ Other behaviour in the same function [V]:
 
 - **Return 6.** A failed getChanSpec in rule 1 (16cdbe → 0x16d2e3), rules 3/4 (16ce70 → 0x16d355) or for the fill
   channel (16ca9c → 0x16d157) ends in `movl $0x6,%r12d` (16d365) and returns 6.
-- **Rule 2 never refuses.** The infra chanspec is stored without testing getChanSpec's result (16cc9d, 16cf0e). On a
-  5 GHz infra it only logs "invalid 5G bcm channel spec" when the result isn't in `chan_5g` (16cf86-16cfc2).
-- **Fill channel (encoding 1).** If +0x9 ≠ 0xff, it is resolved with getChanSpec at band 3 if ≥ 15, else 0, with the
-  header's request (16ca6e-16ca89); failure returns 6. Encoding 0 copies the fill byte raw (16ca2f).
+- **Rule 2 never refuses.** Rule 2 still calls getChanSpec, with the infra's channel byte (-0x48(%rbp)), band 3 and
+  ceiling 4 on the capped path (16cc79-16cc98), else the infra's band and width (16ceaa-16cec5). It stores the
+  **result** without testing it (16cc9d-16cca5; 16cf0e-16cf19), so the set returns 0 even when the locale lacks the
+  channel, and the firmware slot then holds chanspec 0 (empty). The result is a locale chanspec, not the infra's own
+  chanspec copied. On a 5 GHz infra it only logs "invalid 5G bcm channel spec" when the result isn't in `chan_5g`
+  (16cf86-16cfc2). (Round 1 wrote "the infra chanspec is stored"; that was loose.)
+- **Fill channel (+0x9), re-read in round 2.**
+  - 16c9db `cmpb $0x0,0x6(%r13)` / 16c9e4 `je 0x16ca1a`: **encoding 0** takes 16ca1a. It copies the fill byte raw
+    into the firmware command when it isn't 0xff (16ca1f-16ca2f, `movw %ax,0x4(%r15)`), with no getChanSpec, and
+    never fails on it.
+  - **Encoding 1:** after the header's request is computed (16ca02-16ca18, 16ca68), 16ca6e `cmpb $-0x1,%al` skips
+    the lookup for 0xff only. Otherwise the request goes to -0x3c(%rbp) (16ca7a). The band is 3 if the fill is ≥ 15
+    (`cmpb $0xf` / `setae` / `leal (%rdx,%rdx,2)`), else 0 (16ca7c-16ca83). getChanSpec is called with the fill
+    byte (16ca86-16ca89), and the result is stored byte-swapped at the command's +0x4 (16ca8e-16ca94).
+    `testw %ax,%ax` / 16ca9c `je 0x16d157` → 16d15b → 16d365 `movl $0x6,%r12d`: return 6.
+  - The request is the header's **before** the 5 GHz cap: the cap (16cacb) comes after the fill call, and the entry
+    loop starts at 16cac0, so a failing fill returns 6 before any entry is looked at.
+  - A fill of 0 isn't "none": it reaches getChanSpec, which returns 0 for channel 0 (R8), so the set returns 6.
 - **Slot 0 forced to ch 6.** After the loop, if the firmware's first slot is empty (16d1b6 `cmpb $0x0,0x6(%rax)`),
   encoding 1 stores getChanSpec(6, band 0, 20 MHz) (16d1cb-16d1f7) and encoding 0 stores 6 (16d272), logging
   "chan_sequence[0]==0, forcing to 6"; the return value stays 0.
