@@ -59,8 +59,8 @@ its precedence rules 2-4.
     returns the locale's width up to the request and writes back the width it grants. It fails only when the locale
     has no entry for that primary channel and band at any width up to the request [V]. Apple scans the locale list from
     its end, so "the widest width up to the request" is [I].
-  - The resolved width is the granted width, except in rule 2, which doesn't call `grant`. `set()` returns 6 only
-    when `grant` fails (D1).
+  - The resolved width is the granted width. `set()` returns 6 only when `grant` fails outside rule 2 (D1); in
+    rule 2 a failed `grant` leaves the slot off.
 - **Infra** means the entry's channel number and band equal the associated AP's (`InfraLink::apChannel`, read at set
   time: the AP's primary channel number, band and live width).
 - **Off slots.** A channel-0 entry (all 32 bits, 0x16cb30) is an off slot. It is accepted with no predicate call,
@@ -78,21 +78,23 @@ its precedence rules 2-4.
   - **Width precedence**, first match wins [V]:
     1. **0x10000 set:** the entry's own width bits (0x800 → 160, 0x400 → 80, 0x4 → 40, else 20), uncapped
        (0x16cbef → 0x16cd31).
-    2. **Infra entry and the infra channel is DFS:** the AP's live channel and width (0x16cc03-0x16cc20, 0x16cc26).
-       The width is capped at 80 MHz only when the AP is on 5 GHz at 160 or more (0x16cc56-0x16cc79). Apple also
-       takes this rule when the country code equals "XZ" (strncmp at 0x16c9b3). That Broadcom locale quirk has no
-       MT7922 counterpart yet and isn't coded [I] (A11).
-       - **Rule 2 never refuses** [V]. Apple does call getChanSpec here, with the AP's channel byte, the AP's band
-         (5 GHz when capped) and the AP's width (80 when capped) as ceiling (0x16cc8b-0x16cc98, 0x16ceaa-0x16cec5).
-         It stores the result without testing it (0x16cca5, 0x16cf19), so `set()` returns 0 even when the locale
-         lacks the channel. The firmware slot then holds the locale's granted width, or nothing (chanspec 0) on a
-         locale miss.
-       - **We don't call `grant` in rule 2.** The slot resolves to the AP's channel and band at the AP's width,
-         capped as above. The return code matches Apple's. The resolution on a locale miss doesn't: ours is the
-         AP's chanspec, Apple's is an empty slot. This is a deliberate difference for R-AWDL-HOME (the radio is
-         already on the AP's channel for the infra link), and the owner reviews it. When the locale lists the
-         channel at a narrower width than the AP's, Apple's slot is narrower than ours [I]; component 5 decides
-         nothing here.
+    2. **Infra entry and the infra channel is DFS:** `grant` on the AP's channel and band, with the AP's width as
+       ceiling (0x16cc03-0x16cc20 match, 0x16cc26-0x16cc42 read the AP's live chanspec). Apple also takes this rule
+       when the country code equals "XZ" (strncmp at 0x16c9b3). That Broadcom locale quirk has no MT7922
+       counterpart yet and isn't coded [I] (A11). Same as Apple [V]:
+       - **The cap comes before the call.** If the AP's chanspec is 5 GHz (`cmpw $0x3`, 0x16cc56) at 160 or more
+         (`cmpw $0x5`, 0x16cc66), Apple stores 80 as the ceiling (`movl $0x4,-0x3c(%rbp)`, 0x16cc79) and calls
+         getChanSpec with band 3 (0x16cc8f-0x16cc98). Otherwise the ceiling is the AP's own width code and the band
+         the AP's band (0x16ceaa-0x16cec5). The channel is the AP's (-0x48(%rbp)), equal to the entry's by the match.
+       - **The slot takes the granted width**, which can be narrower than the AP's when the locale lists the channel
+         narrower.
+       - **It never refuses.** Apple stores getChanSpec's result without testing it (0x16cca5, 0x16cf19) and skips
+         the zero test that rules 3/4 use (0x16ce6d). On a locale miss the firmware slot holds chanspec 0, and
+         `set()` returns 0. Ours is then an **off slot**: no event-41 payload (D3), no AWDL TX (D5). A12 (slot 0
+         forced to ch 6) applies to it as to any empty slot 0.
+       - **The Family's real infra-DFS entry carries 0x10000**, as in the AC1 bench vector, so it takes rule 1, goes
+         through `grant` at its own width and refuses with 6 when the locale lacks it. R-AWDL-HOME therefore depends
+         on component 5 listing the AP's channel (A3); rule 2 covers only an infra-DFS entry without 0x10000.
     3. **DFS entry:** it keeps a 20 or 40 MHz bit (0x4 → 40, else 20). An 80, 160 or 0x4000 bit, or no width bit,
        takes the header's request (0x16cde3-0x16ce0b).
     4. **Otherwise:** the header's request. The entry's width bits aren't read.
