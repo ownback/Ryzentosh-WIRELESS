@@ -8,8 +8,9 @@
 //
 // - set() accepts what AppleBCMWLAN accepts: a valid header, then every entry the locale has at some width up to the
 //   request. It refuses with 22 for a malformed header and 6 for an encoding-1 fill channel or a non-rule-2 entry that
-//   isn't in the locale. Rule 2 (the infra entry on a DFS infra channel) never refuses. DFS, association, the
-//   Family's 0x100 and 0x10000 bits, a missing band bit and the SDB bits never refuse (ADR-0004 D1, D2, D6).
+//   isn't in the locale. Rule 2 (the infra entry on a DFS infra channel) never refuses: a locale miss there is an off
+//   slot, as in Apple (ADR-0004 D2). DFS, association, the Family's 0x100 and 0x10000 bits, a missing band bit and
+//   the SDB bits never refuse (ADR-0004 D1, D2, D6).
 // - The cache is the Family's input, byte for byte. Resolution is a separate output (D1, D4).
 // - The event-41 payload is built from a TunedChannel: what the radio reports it is on, never the desired entry (D3).
 // - mayTransmit() is the AWDL TX policy on DFS entries (D5). It gates AWDL frames only, on the entry the radio is
@@ -57,8 +58,8 @@ class Regulatory {
 public:
     // The locale's channel at a width up to `ceiling`, as Apple's getChanSpec (0xe5464) treats the request: true, with
     // the width it grants (never wider than `ceiling`) in *granted, when the locale lists this primary channel in this
-    // band at some width up to `ceiling`; false when it doesn't (getChanSpec returns 0 → set() returns 6). Rule 2
-    // entries never reach it (ADR-0004 D2).
+    // band at some width up to `ceiling`; false when it doesn't (getChanSpec returns 0 → set() returns 6, except for
+    // rule 2, where the slot is left off and set() returns 0; ADR-0004 D2).
     virtual bool grant(uint32_t number, Band band, Width ceiling, Width *granted) const = 0;
     // The channel needs radar detection here. Never taken from the Family's 0x100 bit.
     virtual bool isDfs(uint32_t number, Band band) const = 0;
@@ -79,7 +80,7 @@ protected:
 
 // One coded entry after resolution.
 struct Slot {
-    bool off = true;   // channel 0, or an encoding-1 entry with no band bit: no channel in this slot
+    bool off = true;   // channel 0, an encoding-1 entry with no band bit, or a rule-2 locale miss: no channel here
     bool dfs = false;  // component 5 says DFS
     bool infra = false; // same channel and band as the associated AP
     Channel channel;   // resolved channel (number 0 when off)
@@ -159,8 +160,8 @@ public:
     bool buildAwStart(uint32_t awSeq, const TunedChannel &tuned, apple80211_availability_window_start *out) const;
 
 private:
-    // Resolves one entry into *out; false when the locale doesn't have it (6). Rule 2 never fails. maxRequest is the
-    // header's request before the 5 GHz cap.
+    // Resolves one entry into *out; false when the locale doesn't have it (6). Rule 2 never fails: a locale miss leaves
+    // *out off. maxRequest is the header's request before the 5 GHz cap.
     bool resolve(const apple80211_channel &entry, uint8_t encoding, Width maxRequest, bool haveAp, const Channel &ap,
                  Slot *out) const;
     // Uncapped index for an AW sequence number; false when nothing is cached.
