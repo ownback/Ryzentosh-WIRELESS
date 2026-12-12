@@ -229,6 +229,8 @@ replaces RB-W2's R1 ("report AWDL RX/TX to IO80211"), which assumed a report was
   included. It refuses only channels the regulatory layer (component 5) forbids. The Family's Low Power and Infra Priority
   sequences must stick: no `Couldn't set channel sequence` and no `mismatch of channel sequence with Firmware` during an
   AirDrop.
+  - The contract (set/get, entry resolution, the event-41 echo, the DFS TX policy) is
+    [ADR-0004](ADR-0004-awdl-channel-sequence-contract.md) (proposed; evidence in RE-W6d).
   - **Default until the RE is done:** on a DFS home channel the radio stays on the AP channel in that slot and listens, but
     never transmits AWDL frames (RB-W2 R5).
   - Whether AWDL may transmit there follows the Family's DFS-proxy logic (`IO80211P2PDFSProxyManager::setDFSProxy`,
