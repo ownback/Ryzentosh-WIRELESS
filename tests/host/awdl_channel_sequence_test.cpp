@@ -56,6 +56,8 @@ struct GrantCall {
     Width ceiling;
 };
 
+// Like getChanSpec (0xe5476), and as the Regulatory contract requires, channel 0 is in no band: ac2FillChannel's fill 0
+// relies on it, and mockRefusesChannelZero checks it.
 struct MockRegulatory : awdl::Regulatory {
     bool allow6GHz = true;
     std::vector<uint32_t> refuse;                        // channel numbers not in the locale at all
@@ -218,7 +220,8 @@ static void ac1BenchVector() {
     // The Family's log "length 64" is the expanded length 16 × (3+1) × (0+1).
     CHECK(seq.expandedLength() == 64);
 
-    // Variant: slot 0 = ch 100 with only the band bit; component 5 says DFS; the AP's live 80 MHz wins (rule 2).
+    // Variant: slot 0 = ch 100 with only the band bit; component 5 says DFS, so rule 2 asks component 5 for the AP's
+    // channel with the AP's 80 MHz as ceiling, and the locale grants 80.
     MockRegulatory reg2;
     ChannelSequence seq2(reg2, infra, Width::MHz80);
     const Sequence in2 = benchVector(k5);
@@ -344,7 +347,7 @@ static void ac2EncodingZero() {
     entry(in, 4, 1, 0);
     entry(in, 5, 14, k5);             // 0x10 ignored: 14 is 2.4 GHz
     entry(in, 6, 36, k24 | kW80);     // 0x8 ignored: 36 is 5 GHz
-    in.flags = 0x03;                  // bandwidth nibble: not applied
+    in.flags = 0x03;                  // bandwidth nibble: encoding 0 doesn't use it
     CHECK(seq.set(in) == awdl::kSeqOk);
     CHECK(is(seq.slot(0), 149, Band::GHz5, Width::MHz20));
     CHECK(is(seq.slot(1), 6, Band::GHz2, Width::MHz20));
@@ -431,8 +434,9 @@ static void ac3DfsSixGhzWidth() {
     CHECK(s44.set(in) == awdl::kSeqOk);
     CHECK(is(s44.slot(7), 44, Band::GHz5, Width::MHz80) && s44.slot(7).infra && !s44.slot(7).dfs);
 
-    // Rule 2: the infra DFS entry without 0x10000 takes the AP's live width, capped at 80 MHz only for 5 GHz at 160.
-    // The entry asks 80 and the header 80, so an AP at 20 or 40 shows the AP's width wins.
+    // Rule 2: the infra DFS entry without 0x10000 asks component 5 with the AP's width as ceiling, capped at 80 MHz
+    // only for 5 GHz at 160; the locale has 100 up to 160, so the grant is that ceiling. The entry asks 80 and the
+    // header 80, so an AP at 20 or 40 shows the AP's width is the ceiling.
     for (Width apWidth : {Width::MHz20, Width::MHz40, Width::MHz80, Width::MHz160}) {
         MockInfra ap = apOn(100, apWidth);
         ChannelSequence s(reg, ap, Width::MHz80);
@@ -620,7 +624,8 @@ static void ac2FillChannel() {
         in.fill_channel = 15;
         CHECK(seq.set(in) == awdl::kSeqUntunable);
         CHECK(reg.grantCalls.back().number == 15 && reg.grantCalls.back().band == Band::GHz5);
-        // Only 0xff means none: fill 0 goes to getChanSpec, which has no channel 0 (R8).
+        // Only 0xff means none: fill 0 goes to getChanSpec, which has no channel 0 (R8, 0xe5476). The 6 comes from
+        // the Regulatory contract (grant refuses channel 0), not from set() special-casing 0.
         in.fill_channel = 0;
         CHECK(seq.set(in) == awdl::kSeqUntunable);
         CHECK(reg.grantCalls.back().number == 0);
@@ -638,6 +643,112 @@ static void ac2FillChannel() {
         CHECK(reg.grantCalls.size() == 1 && reg.grantCalls[0].number == 6);
         CHECK(seq.get(&out) && sameBytes(out, in));
     }
+}
+
+// The Regulatory contract: grant() refuses channel 0 in every band at every ceiling (getChanSpec 0xe5476). The fill-0
+// refusal in ac2FillChannel rests on this, so the mock must honour it.
+static void mockRefusesChannelZero() {
+    MockRegulatory reg;
+    for (Band b : {Band::GHz2, Band::GHz5, Band::GHz6})
+        for (Width w : {Width::MHz20, Width::MHz40, Width::MHz80, Width::MHz160}) {
+            Width granted = Width::MHz20;
+            CHECK(!reg.grant(0, b, w, &granted));
+        }
+}
+
+// The header's nibble on a path the 5 GHz cap doesn't hide: 6 GHz rule-4 entries and the encoding-1 fill channel's
+// ceiling (both uncapped), with a default of 160 so that 80 (nibble 3) and the default are told apart. The SDB bits
+// 0x10/0x20 don't change the nibble's width: the mask is 0xf (0x16ca02-0x16ca18).
+static void ac3HeaderNibble() {
+    MockInfra none;
+    struct Case {
+        uint8_t flags;
+        Width want;
+    };
+    for (const Case &c : {Case{0x00, Width::MHz160}, Case{0x01, Width::MHz20}, Case{0x02, Width::MHz40},
+                          Case{0x03, Width::MHz80}, Case{0x04, Width::MHz160}, Case{0x0f, Width::MHz160},
+                          Case{0x11, Width::MHz20}, Case{0x12, Width::MHz40}, Case{0x13, Width::MHz80},
+                          Case{0x21, Width::MHz20}, Case{0x22, Width::MHz40}, Case{0x23, Width::MHz80},
+                          Case{0x31, Width::MHz20}, Case{0x32, Width::MHz40}, Case{0x33, Width::MHz80},
+                          Case{0x10, Width::MHz160}, Case{0x30, Width::MHz160}}) {
+        MockRegulatory reg;
+        ChannelSequence seq(reg, none, Width::MHz160);
+        Sequence in = pattern(2, 1, 0);
+        entry(in, 0, 37, k6 | kW160); // rule 4: the entry's width bits don't count; 6 GHz isn't capped
+        entry(in, 1, 44, k5);         // rule 4 on 5 GHz: capped at 80
+        in.flags = c.flags;
+        in.fill_channel = 149;
+        CHECK(banded(in));
+        CHECK(seq.set(in) == awdl::kSeqOk);
+        CHECK(is(seq.slot(0), 37, Band::GHz6, c.want));
+        CHECK(is(seq.slot(1), 44, Band::GHz5, c.want > Width::MHz80 ? Width::MHz80 : c.want));
+        // The fill's ceiling is the header's request before the cap.
+        CHECK(reg.grantCalls.size() == 3);
+        if (reg.grantCalls.size() == 3) {
+            CHECK(reg.grantCalls[0].number == 149 && reg.grantCalls[0].ceiling == c.want);
+            CHECK(reg.grantCalls[1].number == 37 && reg.grantCalls[1].ceiling == c.want);
+        }
+    }
+    // A default other than 160 still yields to nibble 3: 80, not 20.
+    MockRegulatory reg;
+    ChannelSequence seq(reg, none, Width::MHz20);
+    Sequence in = pattern(1, 1, 0);
+    entry(in, 0, 37, k6);
+    in.flags = 0x13;
+    CHECK(seq.set(in) == awdl::kSeqOk);
+    CHECK(is(seq.slot(0), 37, Band::GHz6, Width::MHz80));
+}
+
+// Rule 1 (0x10000): the entry's own width, 0x4 → 40 (0x16cd49), whatever the header asks; also on the infra DFS
+// channel, where rule 1 comes before rule 2.
+static void ac3RuleOneForty() {
+    MockRegulatory reg;
+    MockInfra infra = apOn(100, Width::MHz160);
+    for (int nibble : {0x00, 0x01, 0x03}) {
+        ChannelSequence seq(reg, infra, Width::MHz160);
+        Sequence in = pattern(3, 1, 0);
+        entry(in, 0, 44, k5 | kW40 | kFamBw);
+        entry(in, 1, 100, k5 | kW40 | kFamBw | kDfsBit); // infra DFS: rule 1 wins over the AP's 160
+        entry(in, 2, 37, k6 | kW40 | kFamBw);
+        in.flags = static_cast<uint8_t>(nibble);
+        CHECK(banded(in));
+        CHECK(seq.set(in) == awdl::kSeqOk);
+        CHECK(is(seq.slot(0), 44, Band::GHz5, Width::MHz40));
+        CHECK(is(seq.slot(1), 100, Band::GHz5, Width::MHz40) && seq.slot(1).infra && seq.slot(1).dfs);
+        CHECK(is(seq.slot(2), 37, Band::GHz6, Width::MHz40));
+    }
+}
+
+// A shorter set after a longer one: the slots past the new length are off, not the old entries.
+static void ac1ShorterSetClearsSlots() {
+    MockRegulatory reg;
+    MockInfra none;
+    ChannelSequence seq(reg, none, Width::MHz80);
+    Sequence longer = pattern(20, 1, 0);
+    for (uint8_t i = 0; i < 20; ++i)
+        entry(longer, i, i % 2 ? 6 : 44, i % 2 ? k24 : k5);
+    CHECK(banded(longer));
+    CHECK(seq.set(longer) == awdl::kSeqOk);
+    for (uint8_t i = 0; i < 20; ++i)
+        CHECK(!seq.slot(i).off);
+    Sequence shorter = pattern(3, 1, 0);
+    entry(shorter, 0, 149, k5);
+    entry(shorter, 1, 1, k24);
+    entry(shorter, 2, 36, k5);
+    CHECK(seq.set(shorter) == awdl::kSeqOk);
+    CHECK(seq.length() == 3);
+    CHECK(is(seq.slot(0), 149, Band::GHz5, Width::MHz80) && is(seq.slot(1), 1, Band::GHz2, Width::MHz20));
+    CHECK(is(seq.slot(2), 36, Band::GHz5, Width::MHz80));
+    for (uint8_t i = 3; i < 32; ++i) {
+        const Slot &s = seq.slot(i);
+        CHECK(s.off && !s.dfs && !s.infra && s.channel.number == 0);
+    }
+    // A refused set after that doesn't bring back the longer sequence's slots either.
+    reg.refuse = {44};
+    CHECK(seq.set(longer) == awdl::kSeqUntunable);
+    CHECK(seq.length() == 3 && is(seq.slot(0), 149, Band::GHz5, Width::MHz80));
+    for (uint8_t i = 3; i < 32; ++i)
+        CHECK(seq.slot(i).off);
 }
 
 static uint8_t indexOf(const ChannelSequence &s, uint32_t awSeq) {
@@ -729,6 +840,26 @@ static void ac4Echo() {
     // The payload reports the tuned channel even when it differs from the desired one (the Family counts it).
     CHECK(seq.buildAwStart(0, TunedChannel::fromRadio(44, Band::GHz5, Width::MHz80), &p));
     CHECK(p.channel.channel == 44);
+    // D3: the flags at +0x20 come from the tuned channel too, never the desired slot. AW 9's desired slot is ch 44,
+    // 5 GHz, 80 MHz; the radio reports something else in band and width, and the payload carries exactly that.
+    CHECK(is(seq.slot(2), 44, Band::GHz5, Width::MHz80));
+    struct Tuned {
+        uint32_t number;
+        Band band;
+        Width width;
+        uint32_t flags;
+    };
+    for (const Tuned &t : {Tuned{6, Band::GHz2, Width::MHz20, k24 | kW20}, Tuned{44, Band::GHz5, Width::MHz40, k5 | kW40},
+                           Tuned{44, Band::GHz5, Width::MHz20, k5 | kW20}, Tuned{44, Band::GHz5, Width::MHz160, k5 | kW160},
+                           Tuned{37, Band::GHz6, Width::MHz160, k6 | kW160}}) {
+        std::memset(&p, 0x5a, sizeof(p));
+        CHECK(seq.buildAwStart(9, TunedChannel::fromRadio(t.number, t.band, t.width), &p));
+        CHECK(p.aw_seq_number == 9 && p.channel.channel == t.number);
+        CHECK(p.channel.flags == t.flags); // exact: band and width bits, nothing from the desired slot
+        // apple80211_channel.version 1 (ADR-0004 D3 [I]). RE-W6d §3 doesn't pin it: the producer fills +0x18 from
+        // getAppleChannelSpec, and the Family copies +0x18 as one u64 (version and channel, 0x5cb5a).
+        CHECK(p.channel.version == 1);
+    }
     // Off slots: no payload, nothing written.
     std::memset(&p, 0x5a, sizeof(p));
     for (uint32_t off : {4u, 7u, 12u, 60u, 68u})
@@ -737,6 +868,8 @@ static void ac4Echo() {
     // The flags the echo carries.
     CHECK(awdl::channelFlags(Band::GHz6, Width::MHz160) == (k6 | kW160));
     CHECK(awdl::channelFlags(Band::GHz2, Width::MHz40) == (k24 | kW40));
+    CHECK(awdl::channelFlags(Band::GHz2, Width::MHz20) == (k24 | kW20)); // the 20 MHz bit is set, not left out
+    CHECK(awdl::channelFlags(Band::GHz5, Width::MHz80) == (k5 | kW80));
 }
 
 static void ac5TxPolicy() {
@@ -788,7 +921,11 @@ int main() {
     ac2EncodingZero();
     ac2RuleTwoNeverRefuses();
     ac2FillChannel();
+    mockRefusesChannelZero();
     ac3DfsSixGhzWidth();
+    ac3HeaderNibble();
+    ac3RuleOneForty();
+    ac1ShorterSetClearsSlots();
     ac4Index();
     ac4Echo();
     ac5TxPolicy();

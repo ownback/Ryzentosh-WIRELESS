@@ -99,7 +99,14 @@ in the AppleBCMWLANCoreMac binary. The Issue-stage table called it `AppleBCMWLAN
   (encoding < 2). 0x16b47d: return 22. **+0x0 (version) isn't read** here, and no load of +0x0 of the input appears
   anywhere in `buildAWDLChanSequence`. [V]
 - 0x16b4e5: 0xa0-byte allocation; 0x16b5ac: 12 on failure. [V]
-- 0x16b4fb: `flags & 0x30` → `buildChanSequenceCommand` (0x16b840, the SDB path, not traced). [V]
+- 0x16b4fb: `flags & 0x30` → `buildChanSequenceCommand` (0x16b840, the SDB path). [V]
+  - It calls `buildAWDLChanSequence` first (0x16b90c) and aborts on a nonzero return (`testl %eax,%eax` at
+    0x16b918), so §5's rules and their 6 apply to SDB-flagged sequences too. This supports ADR-0004 D6. [V]
+  - Its three further `getChanSpec` calls (0x16bdb6, 0x16bf16, 0x16c311) have untraced failure handling. [U]
+  - The Family sets 0x10 (0x4886b, 0x48817) and 0x20 (0x488e9, 0x48c04) depending on peer-manager ivars +0x4074,
+    +0xa728 and +0x103fc, which are untraced. [U]
+  - So "accept and ignore" (D6) may accept what Apple refuses with 6. To be traced before W6 wires slot 540
+    (ADR-0004 A7).
 - 0x16b5c4: call to `buildAWDLChanSequence` (0x16c8bc); 0x16b52b / 0x16b5e1: return 6 when the builder fails. [V]
 
 ## 5. Apple's entry resolution, re-checked (review round 1)
@@ -119,8 +126,8 @@ same codes as Broadcom chanspec >> 14 [I]).
 | R4 | The header's request: +0x4 & 0xf; 1/2/3 become 2/3/4 (20/40/80), any other value the ivar core+0x128 → +0x408 (u32), **an ivar, not a constant** (value [U]). The entry's width bits are read only by rule 1 (0x10000) and rule 3 (DFS) | 16ca02 `movzbl 0x4(%r13),%edx`; 16ca0d `cmpb $0x3,%cl` / 16ca68 `incl %edx`; 16ca12 `movl 0x408(%rax),%edx` | [V] |
 | R5 | On 5 GHz the request is capped at 80 (4); 2.4 and 6 GHz keep the header's request; rule 1 overrides the cap | 16cacb `cmpl $0x4,%edx`; 16cad3 `cmovll %edx,%eax`; 16cbde `movl -0x8c(%rbp),%r12d` (the 0x10 path only) | [V] |
 | R6 | A non-infra DFS entry (isDFSChannel on the entry) keeps only a 20 or 40 MHz bit; an 80, 160 or 0x4000 bit, or none, keeps the header's request | 16cde7 `testl $0x4c06,%eax`; 16cdef `testl $0x4c00,%eax`; 16cdfb `andl $0x4,%eax` … 16ce07 `sbbl $0x0,%r12d` | [V] |
-| R7 | Rule 2 needs the entry's channel (32 bits) and band equal to the infra's, and (the infra channel is DFS, or the country code compares equal to "XZ"). It reads the infra's live chanspec (16cc42) and calls getChanSpec with the infra's channel byte and band, using the infra's width as ceiling. If the infra is 5 GHz at 160 or more, the ceiling is capped to 80 **before** the call. The result is stored unchecked (see "Rule 2 never refuses" below) | 16c970 `callq isDFSChannel`; 16c9b3 `callq _strncmp` (with "XZ" at 0x1eb772) / 16c9ba `sete %r14b`; 16cae5 `orb %r14b,%al`; 16cc03-16cc20 `xorl`/`orl`/`sete`/`andb -0x3d(%rbp)`; 16cc42 `callq *0x1e8(%rax)` (the infra chanspec); 16cc56 `cmpw $0x3,%r15w`; 16cc66 `cmpw $0x5,%r13w`; 16cc79 `movl $0x4,-0x3c(%rbp)` → 16cc98 `callq getChanSpec`; else 16ceae `movl %r13d,-0x3c(%rbp)` → 16cec5 `callq getChanSpec` | [V]; "XZ" is a Broadcom locale quirk [I] |
-| R8 | getChanSpec treats the width as a ceiling. It scans the locale chanspec list from the end for the same band (spec >> 14) and primary channel (compared as a byte), with a width field ((spec >> 11) & 7) ≤ the request. It writes back the granted width and returns the chanspec. It returns 0, writing back 1, when no entry matches (channel 0 included). Since it scans from the end, "the widest" is [I] | e54bd `cmpl %eax,%r15d`; e54ca `cmpb %al,%r12b` (after `ChanSpecGetPrimaryChannel`); e54db `cmpl %r13d,(%rax)` / `jge`; e5516 `movl %r13d,(%rax)`; e54f8 `movl $0x1,(%rax)` / e54fe `xorl %eax,%eax` | [V] |
+| R7 | Rule 2 needs the entry's channel (32 bits) equal to the infra's channel **byte**, zero-extended (16cb19 `movzbl -0x58(%rbp),%eax` → -0x48; 16cc05 `xorl -0x48(%rbp),%ecx`; not a 32-bit infra value, ADR-0004 A13), and the band equal to the infra's, and (the infra channel is DFS, or the country code compares equal to "XZ"). It reads the infra's live chanspec (16cc42) and calls getChanSpec with the infra's channel byte and band, using the infra's width as ceiling. If the infra is 5 GHz at 160 or more, the ceiling is capped to 80 **before** the call. The result is stored unchecked (see "Rule 2 never refuses" below) | 16c970 `callq isDFSChannel`; 16c9b3 `callq _strncmp` (with "XZ" at 0x1eb772) / 16c9ba `sete %r14b`; 16cae5 `orb %r14b,%al`; 16cc03-16cc20 `xorl`/`orl`/`sete`/`andb -0x3d(%rbp)`; 16cc42 `callq *0x1e8(%rax)` (the infra chanspec); 16cc56 `cmpw $0x3,%r15w`; 16cc66 `cmpw $0x5,%r13w`; 16cc79 `movl $0x4,-0x3c(%rbp)` → 16cc98 `callq getChanSpec`; else 16ceae `movl %r13d,-0x3c(%rbp)` → 16cec5 `callq getChanSpec` | [V]; "XZ" is a Broadcom locale quirk [I] |
+| R8 | getChanSpec treats the width as a ceiling. It scans the locale chanspec list from the end for the same band (spec >> 14) and primary channel (compared as a byte), with a width field ((spec >> 11) & 7) ≤ the request. It writes back the granted width and returns the chanspec. It returns 0, writing back 1, when no entry matches; channel 0 fails first (e5476 `testl %esi,%esi`). Since it scans from the end, "the widest" is [I] | e5476 `testl %esi,%esi` / `je 0xe54f4`; e54bd `cmpl %eax,%r15d`; e54ca `cmpb %al,%r12b` (after `ChanSpecGetPrimaryChannel`); e54db `cmpl %r13d,(%rax)` / `jge`; e5516 `movl %r13d,(%rax)`; e54f8 `movl $0x1,(%rax)` / e54fe `xorl %eax,%eax` | [V] |
 | R9 | Encoding 0 copies only the low byte of each channel number into the firmware command and ignores the entry flags. The Family's own band rule is "1-14 and not 0x2000" | 16ca4b `movb (%rcx),%al`; 16ca4d `movb %al,0x6(%r15,%rdx)`; 16ca5a `addq $0xc,%rcx`; Family 0x4879a `cmpb $0xd,%dil`; 0x487a0 `btl $0xd,0xa77c(%r12,%rcx)` (it sets a flag whose reader is untraced [I]) | [V] |
 | R10 | Bandwidth values 2/3/4/5 = 20/40/80/160 | 16cd31 `movl $0x5,%r12d` (0x800), 16cd3d `movl $0x4` (0x400), 16cd49 `andl $0x4` → 3 or 2; 16cc79 `movl $0x4` beside the "…higher bandwidth (%d) than 80MHz…" log (0x214de0) | [I] |
 
@@ -151,7 +158,8 @@ Other behaviour in the same function [V]:
   encoding 1 stores getChanSpec(6, band 0, 20 MHz) (16d1cb-16d1f7) and encoding 0 stores 6 (16d272), logging
   "chan_sequence[0]==0, forcing to 6"; the return value stays 0.
 - **Channel width in the calls.** getChanSpec and isDFSChannel take the entry's channel as a byte (16cd9a
-  `movzbl 0x4(%r15),%esi`, 16cdd4 `movzbl %al,%esi`); the zero check and the infra match read 32 bits.
+  `movzbl 0x4(%r15),%esi`, 16cdd4 `movzbl %al,%esi`); the zero check reads 32 bits, and the infra match compares the
+  entry's 32 bits with the infra's zero-extended channel byte (R7, ADR-0004 A13).
 
 ## 6. Open [U]
 
@@ -162,4 +170,6 @@ Other behaviour in the same function [V]:
 - Event 41 +0x4..+0x17: meaning, and whether the Family reads them (`monitorTimeline`, `logAWStart` not traced).
 - The `_channelSeqSlotTypes` rows aren't decoded.
 - Whether Broadcom firmware sends AWDL frames on a DFS infra slot.
-- The SDB path (0x16b840) and arm64e weren't traced. arm64e isn't needed: the kext is x86_64-only (ADR-0003 O7).
+- The SDB path (0x16b840) past its `buildAWDLChanSequence` call: its three `getChanSpec` failures and the Family
+  ivars that set 0x10/0x20 (§4, ADR-0004 A7). arm64e wasn't traced and isn't needed: the kext is x86_64-only
+  (ADR-0003 O7).

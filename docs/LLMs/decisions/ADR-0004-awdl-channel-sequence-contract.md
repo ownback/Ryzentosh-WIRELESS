@@ -163,8 +163,9 @@ Return the cached copy, byte for byte. With nothing cached the kernel side retur
 
 ### D6. SDB bits 0x10/0x20
 
-Accept and ignore on MT7922: Apple takes a separate SDB path for them (RE-W6d §4, not traced). Whether the MT7922
-has the DBDC hardware to act on them is [U].
+Accept and ignore on MT7922: Apple takes a separate SDB path for them (RE-W6d §4). Whether the MT7922
+has the DBDC hardware to act on them is [U]. The SDB path runs `buildAWDLChanSequence` first and aborts on its
+failure, so D2 (and its 6) applies to SDB-flagged sequences too; its further lookups are untraced (A7).
 
 ## Open items
 
@@ -176,13 +177,13 @@ has the DBDC hardware to act on them is [U].
 | A4 | Names of 0x10000, 0x4000 (read with the wide widths by rule 3) and +0x18c | RE |
 | A5 | Event 41 +0x4..+0x17: Apple's producer fills them from the firmware event; their meaning and the Family's readers (`monitorTimeline`, `logAWStart`) are untraced. We write zero | RE, before the kernel side posts event 41 |
 | A6 | Whether Broadcom firmware sends AWDL frames on a DFS infra slot (would relax D5) | RE or over-the-air capture |
-| A7 | MT7922 DBDC for the SDB bits (D6) | chip RE |
+| A7 | MT7922 DBDC for the SDB bits (D6). Apple's SDB path `buildChanSequenceCommand` (0x16b840) calls `buildAWDLChanSequence` first (0x16b90c) and aborts on a nonzero return (0x16b918), so D2 applies to SDB-flagged sequences too, which supports D6 [V]. Its three further `getChanSpec` calls (0x16bdb6, 0x16bf16, 0x16c311) have untraced failure handling. The Family sets 0x10 (0x4886b, 0x48817) and 0x20 (0x488e9, 0x48c04) depending on peer-manager ivars +0x4074, +0xa728 and +0x103fc, which are untraced. "Accept and ignore" may therefore accept what Apple refuses with 6 | chip RE; the SDB path's failure handling and the ivars: RE, **before W6 wires slot 540** |
 | A8 | `_channelSeqSlotTypes` rows not decoded | RE |
 | A9 | The driver default width (Apple's ivar core+0x128 → +0x408, D2) [U]. The kernel side injects it; who writes the ivar is untraced | RE, before the kernel side wires slot 540 |
 | A10 | The bandwidth enum: 2/3/4/5 = 20/40/80/160 MHz [I] (0x16cd31-0x16cd55, the "than 80MHz" log at 0x16cc79, and getChanSpec's chanspec field (spec >> 11) & 7). The nibble mapping 1/2/3 → 20/40/80 follows from it | RE |
 | A11 | Rule 2's "XZ" country alternative (strncmp at 0x16c9b3) [I], a Broadcom locale quirk with no MT7922 counterpart yet. Not coded | component 5 |
 | A12 | Apple forces the firmware's slot 0 to ch 6 (2.4 GHz, 20 MHz) when it is empty after resolution, and still returns 0 (0x16d1b6-0x16d272, "chan_sequence[0]==0, forcing to 6") [V]. Not coded. It bears on A1: the radio may be on ch 6 in an AW whose desired slot 0 is off | **W6 kernel stage/bench**: it is firmware programming, and it interacts with A1 |
-| A13 | Apple passes the entry's channel to getChanSpec and isDFSChannel as a byte (0x16cd9a, 0x16cdd4), but its zero check and infra match read 32 bits (0x16cb30, 0x16cc03) [V]. We use the full 32-bit number throughout; only channel numbers above 255 differ | RE |
+| A13 | Apple passes the entry's channel to getChanSpec and isDFSChannel as a byte (0x16cd9a, 0x16cdd4), but its zero check reads 32 bits (0x16cb30), and its infra match compares the entry's 32 bits with the infra's channel byte, zero-extended (0x16cb19, 0x16cc05; RE-W6d §5 R7) [V]. We use the full 32-bit number throughout; only channel numbers above 255 differ (an AP channel always fits a byte, so the infra match agrees) | RE |
 
 ## Consequences
 

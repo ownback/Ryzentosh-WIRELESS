@@ -130,7 +130,7 @@ int ChannelSequence::set(const apple80211_awdl_sync_channel_sequence &in) {
     // The header's request: nibble 1/2/3 → 20/40/80 MHz, anything else the driver default (0x16ca02-0x16ca18).
     // Encoding 0 doesn't use it.
     Width maxRequest = defaultWidth_;
-    switch (in.flags & 0xf) {
+    switch (in.flags & kApple80211SeqBandwidthNibble) {
     case 1:
         maxRequest = Width::MHz20;
         break;

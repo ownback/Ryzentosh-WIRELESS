@@ -59,7 +59,9 @@ public:
     // The locale's channel at a width up to `ceiling`, as Apple's getChanSpec (0xe5464) treats the request: true, with
     // the width it grants (never wider than `ceiling`) in *granted, when the locale lists this primary channel in this
     // band at some width up to `ceiling`; false when it doesn't (getChanSpec returns 0 → set() returns 6, except for
-    // rule 2, where the slot is left off and set() returns 0; ADR-0004 D2).
+    // rule 2, where the slot is left off and set() returns 0; ADR-0004 D2). Channel 0 must return false in every band:
+    // getChanSpec fails it first (0xe5476), and set() relies on that for an encoding-1 fill channel of 0, the one
+    // path that passes 0 here (entries of 0 are off slots and never reach it).
     virtual bool grant(uint32_t number, Band band, Width ceiling, Width *granted) const = 0;
     // The channel needs radar detection here. Never taken from the Family's 0x100 bit.
     virtual bool isDfs(uint32_t number, Band band) const = 0;

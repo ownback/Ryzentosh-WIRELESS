@@ -90,7 +90,8 @@ enum : uint32_t {
 
 // apple80211_awdl_sync_channel_sequence.flags bits.
 enum : uint8_t {
-    kApple80211SeqBandwidthNibble = 0x0f, // enum [U]; not applied (ADR-0004 open items)
+    kApple80211SeqBandwidthNibble = 0x0f, // encoding 1's request: 1/2/3 → 20/40/80 MHz, else the driver default
+                                          // (ADR-0004 D2; enum [I], A10). Encoding 0 doesn't use it
     kApple80211SeqSdbOn = 0x10,
     kApple80211SeqSdbOff = 0x20,
 };
