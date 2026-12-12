@@ -1,9 +1,12 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
 # RE-W6d: the AWDL channel-sequence contract between the Family and the driver (25G241)
 
 Issue: ownback/Ryzentosh#71 (R-AWDL-HOME), W6 ownback/Ryzentosh#63. Used by
 [ADR-0004](../decisions/ADR-0004-awdl-channel-sequence-contract.md).
 Source: the #71 Issue-stage handoff ([ownback/Ryzentosh#71, comment 7648554987](https://github.com/ownback/Ryzentosh/issues/71#issuecomment-7648554987); reverse-engineer, claude-opus-5-5/xhigh), items 1-9 below. The PR-stage
-Developer (claude-opus-5-5/high, 2026-12-12) re-read the rows marked "re-checked" in the same local copies.
+Developer (claude-opus-5-5/high, 2026-12-12) re-read the rows marked "re-checked" in the same local copies. In review
+round 1 the same Developer disassembled the builder and `getChanSpec` again (§5). **§5 supersedes the #71 handoff's
+item 8 summary** of the entry rules and its precedence rules 2-4.
 Build: macOS 26.7.1 **25G241**, x86_64 slices from `KDK_26.7.1_25G241`, read locally from the gitignored `temp/apple-25G241/`.
 
 | Binary | LC_UUID |
@@ -37,7 +40,7 @@ No Apple code is reproduced here: only symbol names, addresses, offsets, constan
 | 5 | The driver posts `APPLE80211_M_AWDL_AVAILABILITY_WINDOW_START` (41) with a 0x24-byte payload (§3). The Family computes idx = (seq mod (len × (step+1))) / (step+1), capped at 15. `sanityCheckAWStart` (0x5f1de) counts a mismatch when the channel differs from desired[idx] or the band bits (flags & 0x2018) differ; `monitorAWDLState` (0x6b79c) then forces a reprogram | Family `reportDataPathEvents` case 41 (0x5cb2e) | [V] |
 | 6 | GET (slot 514) is reached only from the user client. A difference there is only logged, and 0xe00002c7 (kIOReturnUnsupported) is an acceptable fallback | Family 0xf8fc4, 0x9c7bc | [V] |
 | 7 | The Family builds sequences without DFS gating. Slot types copy the infra channel as is (`infraAllowedForNonRealtimeCases`, `addInfraToMinimumChannelSequence`; the latter excludes 6 GHz infra). `processAWDLDFSChannelSequence` (0x97466) runs just before the send and removes nothing: it adds 0x100 to entries that CHANNELS_INFO (0xcf) or COUNTRY_CHANNELS_INFO (0x17b) mark DFS, and for the DFS entry equal to the associated infra channel it adds the infra's bandwidth (0x400 = 80 MHz) and 0x10000. DFS proxy and `isDFSChannelUsageAllowed` apply only to realtime (AirPlay) | Family 0x723aa, 0x59540, 0x72ef6 | [V] |
-| 8 | Apple's set accepts DFS. It returns 22 if the length isn't 1-32 or the encoding is 2 or more, 12 on allocation failure. Flags & 0x30 take the SDB path. Otherwise `buildAWDLChanSequence` sends iovar `awdl_chan_seq` asynchronously, caches the struct and returns 0 without waiting for firmware; it returns 6 if an entry has no valid chanspec in the locale (`getChanSpec` 0xe5464, which never checks DFS or radar). Infra-DFS entry: the infra's live chanspec, capped at 80 MHz. Other DFS entry: bandwidth kept | CoreMac 0x16b436 (§4) | [V] |
+| 8 | Apple's set accepts DFS. It returns 22 if the length isn't 1-32 or the encoding is 2 or more, 12 on allocation failure. Flags & 0x30 take the SDB path. Otherwise `buildAWDLChanSequence` sends iovar `awdl_chan_seq` asynchronously, caches the struct and returns 0 without waiting for firmware; it returns 6 if an entry has no chanspec in the locale at a width up to its request (`getChanSpec` 0xe5464, which never checks DFS or radar). The per-entry rules are in §5 | CoreMac 0x16b436 (§4), 0x16c8bc (§5) | [V] |
 | 9 | Apple's AW-start echo converts the firmware AW-start event to event 41 | CoreMac `AppleBCMWLANProximityInterface::handleAvailabilityWindowStart` 0x15f756 (§3) | [V] |
 
 ## 2. The sequence struct (0x190 bytes)
@@ -98,11 +101,48 @@ in the AppleBCMWLANCoreMac binary. The Issue-stage table called it `AppleBCMWLAN
 - 0x16b4fb: `flags & 0x30` → `buildChanSequenceCommand` (0x16b840, the SDB path, not traced). [V]
 - 0x16b5c4: call to `buildAWDLChanSequence` (0x16c8bc); 0x16b52b / 0x16b5e1: return 6 when the builder fails. [V]
 
-## 5. Open [U]
+## 5. Apple's entry resolution, re-checked (review round 1)
+
+`AppleBCMWLANProximityInterface::buildAWDLChanSequence(apple80211_awdl_sync_channel_sequence*, awdl_channel_sequence*,
+unsigned short*)` at CoreMac 0x16c8bc, and `AppleBCMWLANCore::getChanSpec(unsigned char, unsigned int, Bandwidths*)`
+at 0xe5464. Read with `llvm-objdump -d` and `--macho -r` (for the external calls) in the 25G241 copies above (UUIDs
+re-checked). Registers in the quotes: r13 = the input struct, r15 = the current entry (in the loop), -0x3c(%rbp) = the
+bandwidth request passed to getChanSpec, r13d (in the loop) = the band code (0 = 2.4 GHz, 1 = 6 GHz, 3 = 5 GHz; the
+same codes as Broadcom chanspec >> 14 [I]).
+
+| Row | Behaviour | Key instructions | Conf |
+|---|---|---|---|
+| R1 | Band precedence 0x10, then 0x8, then 0x2000; several band bits never refuse | 16cb43 `testb $0x10,%cl` → 16cbde (band 3); 16cb52 `testb $0x8,%cl` → 16cbef (band 0); 16cb61 `btl $0xd,%ecx` → 16cbef (band 1) | [V] |
+| R2 | An encoding-1 entry with no band bit logs "channel %u[0x%X] has no band info" and goes to the next entry. Nothing is stored and the set doesn't fail. The firmware buffer is zeroed (`IOMallocZeroData`, 0x16b4eb), so the slot stays empty | 16cbbf `leaq …` (the log string at 0x21425e); 16cbd9 `jmp 0x16ce88` | [V] |
+| R3 | A channel-0 entry is skipped before any chanspec work. The test reads all 32 bits | 16cb2c `movl 0x4(%rsi,%rcx,4),%eax`; 16cb30 `testl %eax,%eax`; 16cb32 `je 0x16ce90` | [V] |
+| R4 | The header's request: +0x4 & 0xf; 1/2/3 become 2/3/4 (20/40/80), any other value the ivar core+0x128 → +0x408 (u32), **an ivar, not a constant** (value [U]). The entry's width bits are read only by rule 1 (0x10000) and rule 3 (DFS) | 16ca02 `movzbl 0x4(%r13),%edx`; 16ca0d `cmpb $0x3,%cl` / 16ca68 `incl %edx`; 16ca12 `movl 0x408(%rax),%edx` | [V] |
+| R5 | On 5 GHz the request is capped at 80 (4); 2.4 and 6 GHz keep the header's request; rule 1 overrides the cap | 16cacb `cmpl $0x4,%edx`; 16cad3 `cmovll %edx,%eax`; 16cbde `movl -0x8c(%rbp),%r12d` (the 0x10 path only) | [V] |
+| R6 | A non-infra DFS entry (isDFSChannel on the entry) keeps only a 20 or 40 MHz bit; an 80, 160 or 0x4000 bit, or none, keeps the header's request | 16cde7 `testl $0x4c06,%eax`; 16cdef `testl $0x4c00,%eax`; 16cdfb `andl $0x4,%eax` … 16ce07 `sbbl $0x0,%r12d` | [V] |
+| R7 | Rule 2 needs the entry's channel (32 bits) and band equal to the infra's, and (the infra channel is DFS, or the country code compares equal to "XZ"). It takes the infra's live chanspec; the request is capped at 80 only when the infra is 5 GHz at 160 or more | 16c970 `callq isDFSChannel`; 16c9b3 `callq _strncmp` (with "XZ" at 0x1eb772) / 16c9ba `sete %r14b`; 16cae5 `orb %r14b,%al`; 16cc03-16cc20 `xorl`/`orl`/`sete`/`andb -0x3d(%rbp)`; 16cc56 `cmpw $0x3,%r15w`; 16cc66 `cmpw $0x5,%r13w`; 16cc79 `movl $0x4,-0x3c(%rbp)` | [V]; "XZ" is a Broadcom locale quirk [I] |
+| R8 | getChanSpec treats the width as a ceiling. It scans the locale chanspec list from the end for the same band (spec >> 14) and primary channel (compared as a byte), with a width field ((spec >> 11) & 7) ≤ the request. It writes back the granted width and returns the chanspec. It returns 0, writing back 1, when no entry matches (channel 0 included). Since it scans from the end, "the widest" is [I] | e54bd `cmpl %eax,%r15d`; e54ca `cmpb %al,%r12b` (after `ChanSpecGetPrimaryChannel`); e54db `cmpl %r13d,(%rax)` / `jge`; e5516 `movl %r13d,(%rax)`; e54f8 `movl $0x1,(%rax)` / e54fe `xorl %eax,%eax` | [V] |
+| R9 | Encoding 0 copies only the low byte of each channel number into the firmware command and ignores the entry flags. The Family's own band rule is "1-14 and not 0x2000" | 16ca4b `movb (%rcx),%al`; 16ca4d `movb %al,0x6(%r15,%rdx)`; 16ca5a `addq $0xc,%rcx`; Family 0x4879a `cmpb $0xd,%dil`; 0x487a0 `btl $0xd,0xa77c(%r12,%rcx)` (it sets a flag whose reader is untraced [I]) | [V] |
+| R10 | Bandwidth values 2/3/4/5 = 20/40/80/160 | 16cd31 `movl $0x5,%r12d` (0x800), 16cd3d `movl $0x4` (0x400), 16cd49 `andl $0x4` → 3 or 2; 16cc79 `movl $0x4` beside the "…higher bandwidth (%d) than 80MHz…" log (0x214de0) | [I] |
+
+Other behaviour in the same function [V]:
+
+- **Return 6.** A failed getChanSpec in rule 1 (16cdbe → 0x16d2e3), rules 3/4 (16ce70 → 0x16d355) or for the fill
+  channel (16ca9c → 0x16d157) ends in `movl $0x6,%r12d` (16d365) and returns 6.
+- **Rule 2 never refuses.** The infra chanspec is stored without testing getChanSpec's result (16cc9d, 16cf0e). On a
+  5 GHz infra it only logs "invalid 5G bcm channel spec" when the result isn't in `chan_5g` (16cf86-16cfc2).
+- **Fill channel (encoding 1).** If +0x9 ≠ 0xff, it is resolved with getChanSpec at band 3 if ≥ 15, else 0, with the
+  header's request (16ca6e-16ca89); failure returns 6. Encoding 0 copies the fill byte raw (16ca2f).
+- **Slot 0 forced to ch 6.** After the loop, if the firmware's first slot is empty (16d1b6 `cmpb $0x0,0x6(%rax)`),
+  encoding 1 stores getChanSpec(6, band 0, 20 MHz) (16d1cb-16d1f7) and encoding 0 stores 6 (16d272), logging
+  "chan_sequence[0]==0, forcing to 6"; the return value stays 0.
+- **Channel width in the calls.** getChanSpec and isDFSChannel take the entry's channel as a byte (16cd9a
+  `movzbl 0x4(%r15),%esi`, 16cdd4 `movzbl %al,%esi`); the zero check and the infra match read 32 bits.
+
+## 6. Open [U]
 
 - Whether AW-start events arrive in off (zero) slots, and which channel they report there.
 - How the AW counter lines up right after a reprogram.
-- The names of 0x10000 and +0x18c; the bandwidth enum in the low nibble of +0x4.
+- The names of 0x10000, 0x4000 and +0x18c; the bandwidth enum 2/3/4/5 [I] (§5 R10).
+- The value of the driver default width (core+0x128 → +0x408) and who writes it (§5 R4).
 - Event 41 +0x4..+0x17: meaning, and whether the Family reads them (`monitorTimeline`, `logAWStart` not traced).
 - The `_channelSeqSlotTypes` rows aren't decoded.
 - Whether Broadcom firmware sends AWDL frames on a DFS infra slot.

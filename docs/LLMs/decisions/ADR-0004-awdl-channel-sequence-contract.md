@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
 # ADR-0004: AWDL channel-sequence contract (R-AWDL-HOME)
 
 Status: **proposed**. Issue: ownback/Ryzentosh#71, W6 ownback/Ryzentosh#63. Requirement: ADR-0001 R-AWDL-HOME.
@@ -26,14 +27,17 @@ programming, component 5 (regulatory, CHANNELS_INFO) and the bench stay in W6 (#
   - the version (+0x0) isn't 1;
   - the length (+0x5) is 0 or above 32;
   - the encoding (+0x6) is 2 or more.
-- Refuse with **6** when component 5 refuses a resolved entry (D2), in either encoding.
+- Refuse with **6** when component 5 doesn't list a resolved entry's channel and band at any width up to its request
+  (`Regulatory::grant` returns false, as `getChanSpec` returns 0), in either encoding (D2).
 - Otherwise accept, cache, and return **0**.
-- Nothing else refuses: DFS, association state, the Family's 0x100 and 0x10000 bits, the SDB bits and the bandwidth
-  nibble of +0x4 never do.
+- Nothing else refuses: DFS, association state, the Family's 0x100 and 0x10000 bits, several band bits, a missing
+  band bit, the SDB bits and the bandwidth nibble of +0x4 never do. Apple also refuses an encoding-1 fill channel
+  (+0x9) that isn't in the locale; we don't yet (A13).
 - **The version check is ours, stricter than Apple.** `AppleBCMWLANProximityInterface::setAWDL_…` (0x16b436) checks
-  only length and encoding and never reads +0x0 [V, re-checked, RE-W6d §4]. The Family always stores 1 (0x48710)
-  [V], so the check never fires on Family input. It guards the layout: a struct with another version may not have
-  this one's offsets.
+  only length and encoding and never reads +0x0 [V, re-checked, RE-W6d §4]. The peer manager's builder always
+  stores 1 (0x48710) [V], so the check never fires on input from the peer manager's builder (0x48710). The Family's
+  set handler (`apple80211setAWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE`, 0xe58af) forwards any caller's struct
+  unchecked, so the check guards the layout: a struct with another version may not have this one's offsets.
 - **The cache holds the input bytes verbatim, all 0x190 of them**, padding, +0x18c and the entries past `length`
   included. Resolution is a separate output and is never written back into the cache.
 - A refused set leaves the previous cache and resolution as they were. Apple caches only after its builder succeeds
@@ -43,32 +47,54 @@ programming, component 5 (regulatory, CHANNELS_INFO) and the bench stay in W6 (#
 
 ### D2. Per-entry resolution
 
-DFS and tunability come from the injected component-5 interface (`Regulatory::isDfs`, `Regulatory::tunable`), never
-from the Family's 0x100 bit. "Infra" means the entry's channel number and band equal the associated AP's
-(`InfraLink::apChannel`, read at set time).
+This section mirrors `AppleBCMWLANProximityInterface::buildAWDLChanSequence` (CoreMac 0x16c8bc) and
+`AppleBCMWLANCore::getChanSpec` (0xe5464), as re-read in RE-W6d §5. It supersedes the #71 handoff's item 8 summary and
+its precedence rules 2-4.
 
-- **Off slots.** A channel-0 entry is an off slot. It is accepted without calling either predicate, resolves to "off",
-  and gets no event-41 payload (D3) [I].
-- **Band (both encodings).**
-  - If the entry has exactly one band bit, use it: 0x8 = 2.4 GHz, 0x10 = 5 GHz, 0x2000 = 6 GHz.
-  - If it has none: channel ≤ 14 is 2.4 GHz, anything else 5 GHz. **6 GHz only through 0x2000**, because bare
-    numbers overlap across 2.4, 5 and 6 GHz.
-  - Two or more band bits: no valid channel, refused with 6 [I].
-- **Encoding 1 (chanspec).** The width comes from the entry's flags (0x800 → 160, 0x400 → 80, 0x4 → 40, else
-  20 MHz), with this precedence, mirroring Apple (RE-W6d item 8):
-  1. 0x10000 set: the width from the entry's flags.
-  2. Otherwise an infra entry on a DFS channel takes the AP's live channel and width, **capped at 80 MHz** (an AP at
-     160 resolves to 80).
-  3. Otherwise a DFS entry keeps its width.
-  4. Otherwise the width from the entry's flags [I].
-- **Encoding 0 (channel numbers).** Band as above; width always **20 MHz**, whatever width bits the entry carries.
-  - Apple copies encoding-0 entries unchecked [V].
-  - **We still call `tunable()` on every nonzero encoding-0 entry, at 20 MHz.** R-AWDL-HOME says we refuse only what
-    component 5 forbids, and the radio must be able to tune what we accept. This is a deliberate difference from
-    Apple and the owner reviews it ("encoding-0 predicate check").
-- **6 GHz.** A 0x2000 entry is accepted if and only if component 5 allows it; channel numbers above 165 included.
+- **Component 5.** DFS and the locale come from the injected `Regulatory`, never from the Family's 0x100 bit.
+  - `isDfs(number, band)` is Apple's `isDFSChannel`.
+  - `grant(number, band, ceiling, &granted)` is Apple's `getChanSpec`. It treats the request as a **ceiling**: it
+    returns the locale's width up to the request and writes back the width it grants. It fails only when the locale
+    has no entry for that primary channel and band at any width up to the request [V]. Apple scans the locale list from
+    its end, so "the widest width up to the request" is [I].
+  - The resolved width is the granted width. `set()` returns 6 only when `grant` fails.
+- **Infra** means the entry's channel number and band equal the associated AP's (`InfraLink::apChannel`, read at set
+  time: the AP's primary channel number, band and live width).
+- **Off slots.** A channel-0 entry (all 32 bits, 0x16cb30) is an off slot. It is accepted with no predicate call,
+  resolves to "off", and gets no event-41 payload (D3) [V skip, I payload].
+- **Encoding 1 (chanspec).**
+  - **Band:** 0x10 (5 GHz) first, then 0x8 (2.4 GHz), then 0x2000 (6 GHz) (0x16cb43-0x16cb68) [V]. Several band bits
+    never refuse.
+  - **No band bit:** Apple logs "has no band info" and leaves the slot empty; the set doesn't fail (0x16cb6e →
+    0x16ce88; the firmware buffer is `IOMallocZeroData`, 0x16b4eb) [V]. We accept it as an off slot, with no
+    predicate call.
+  - **The header's request:** the low nibble of +0x4 maps 1/2/3 → 20/40/80 MHz. Any other value takes a driver
+    default, which Apple reads from an ivar (core+0x128 → +0x408, 0x16ca12) [V]. Its value is [U], so the kernel side
+    injects it (`ChannelSequence` constructor). On 5 GHz this request is capped at 80 MHz (0x16cacb, 0x16cbde); on
+    2.4 and 6 GHz it isn't [V].
+  - **Width precedence**, first match wins [V]:
+    1. **0x10000 set:** the entry's own width bits (0x800 → 160, 0x400 → 80, 0x4 → 40, else 20), uncapped
+       (0x16cbef → 0x16cd31).
+    2. **Infra entry and the infra channel is DFS:** the AP's live channel and width (0x16cc03-0x16cc20, 0x16cc26).
+       The request is capped at 80 MHz only when the AP is on 5 GHz at 160 or more (0x16cc56-0x16cc79). Apple also
+       takes this rule when the country code equals "XZ" (strncmp at 0x16c9b3). That Broadcom locale quirk has no
+       MT7922 counterpart yet and isn't coded [I] (A11).
+    3. **DFS entry:** it keeps a 20 or 40 MHz bit (0x4 → 40, else 20). An 80, 160 or 0x4000 bit, or no width bit,
+       takes the header's request (0x16cde3-0x16ce0b).
+    4. **Otherwise:** the header's request. The entry's width bits aren't read.
+  - The entry's width bits are therefore read only by rules 1 and 3.
+- **Encoding 0 (channel numbers).**
+  - Apple copies only the low byte of each channel number into the firmware command and ignores the entry flags
+    (0x16ca4b-0x16ca61) [V].
+  - The band comes from the channel number only, by the Family's own rule: 1-14 is 2.4 GHz, anything else 5 GHz
+    (Family `setChannelSequenceUnconditional` 0x4878f-0x487ad, "1-14 and not 0x2000") [V]. **6 GHz can't be
+    expressed** in encoding 0. The request is 20 MHz.
+  - **The encoding-0 predicate check.** Apple checks nothing in encoding 0. **We still call `grant()` on every
+    nonzero encoding-0 entry, with a 20 MHz ceiling**, and return 6 when the locale doesn't have it. R-AWDL-HOME says
+    we refuse only what component 5 forbids, and the radio must be able to tune what we accept. This is a deliberate
+    difference from Apple, and the owner reviews it.
+- **6 GHz (encoding 1).** A 0x2000 entry is accepted if and only if component 5 lists it, numbers above 165 included.
   1.1.3 refuses both.
-- The bandwidth nibble of +0x4 isn't applied as a cap: its enum is [U] (open items).
 
 ### D3. Echo (event 41)
 
@@ -96,7 +122,10 @@ Return the cached copy, byte for byte. With nothing cached the kernel side retur
 
 ### D5. AWDL TX policy on DFS entries
 
-- **AWDL frames are listen-only on DFS entries**, infra or not, and on off slots. This holds until evidence shows that
+- **AWDL frames are listen-only on DFS entries**, infra or not, and on off slots. The policy follows the entry the
+  radio is actually on: `ChannelSequence::active()` / `mayTransmitAt()` use the uncapped index
+  (seq mod (length × (step+1))) / (step+1). The Family's capped index (`desired()`, cap 15) is only for the echo
+  comparison; past entry 15 it no longer names the radio's entry. This holds until evidence shows that
   a Mac sends AWDL frames there; the Broadcom firmware's behaviour is [U].
 - **Infra STA traffic is never gated by this policy.** `mayTransmit(Traffic, Slot)` takes the traffic class, and an
   infra STA frame on the AP's DFS channel during the infra slot is allowed. Gating it would break DFS APs.
@@ -116,12 +145,18 @@ has the DBDC hardware to act on them is [U].
 | A1 | Do AW-start events arrive in off (zero) slots, and what channel do they report? Until then no payload is built for off slots [I] | bench (W6) |
 | A2 | How the AW counter lines up right after a reprogram | bench (W6) |
 | A3 | CHANNELS_INFO / COUNTRY_CHANNELS_INFO DFS marking from component 5 (the Family's 0x100 comes from them) | component 5 |
-| A4 | Names of 0x10000 and +0x18c; the bandwidth enum in the low nibble of +0x4 (not applied as a cap) | RE |
+| A4 | Names of 0x10000, 0x4000 (read with the wide widths by rule 3) and +0x18c | RE |
 | A5 | Event 41 +0x4..+0x17: Apple's producer fills them from the firmware event; their meaning and the Family's readers (`monitorTimeline`, `logAWStart`) are untraced. We write zero | RE, before the kernel side posts event 41 |
 | A6 | Whether Broadcom firmware sends AWDL frames on a DFS infra slot (would relax D5) | RE or over-the-air capture |
 | A7 | MT7922 DBDC for the SDB bits (D6) | chip RE |
 | A8 | `_channelSeqSlotTypes` rows not decoded | RE |
-| A9 | An entry with two or more band bits is refused with 6 (D2). It mirrors Apple's "no valid chanspec → 6" but is our own refusal [I], outside "only what component 5 forbids" | Project Architect |
+| A9 | The driver default width (Apple's ivar core+0x128 → +0x408, D2) [U]. The kernel side injects it; who writes the ivar is untraced | RE, before the kernel side wires slot 540 |
+| A10 | The bandwidth enum: 2/3/4/5 = 20/40/80/160 MHz [I] (0x16cd31-0x16cd55, the "than 80MHz" log at 0x16cc79, and getChanSpec's chanspec field (spec >> 11) & 7). The nibble mapping 1/2/3 → 20/40/80 follows from it | RE |
+| A11 | Rule 2's "XZ" country alternative (strncmp at 0x16c9b3) [I], a Broadcom locale quirk with no MT7922 counterpart yet. Not coded | component 5 |
+| A12 | Apple forces the firmware's slot 0 to ch 6 (2.4 GHz, 20 MHz) when it is empty after resolution, and still returns 0 (0x16d1b6-0x16d272, "chan_sequence[0]==0, forcing to 6") [V]. Not coded. It bears on A1: the radio may be on ch 6 in an AW whose desired slot 0 is off | Project Architect, bench (W6) |
+| A13 | Apple resolves an encoding-1 fill channel (+0x9 ≠ 0xff) with getChanSpec (5 GHz if ≥ 15, else 2.4 GHz; the header's request as ceiling) and returns 6 when it fails (0x16ca6e-0x16ca9c → 0x16d157) [V]. D1 doesn't refuse on the fill channel yet | Project Architect |
+| A14 | Rule 2 never refuses in Apple: the AP's chanspec is stored without testing getChanSpec's result (0x16cc9d, 0x16cf0e) [V]. We return 6 if component 5 doesn't list the AP's channel | Project Architect |
+| A15 | Apple passes the entry's channel to getChanSpec and isDFSChannel as a byte (0x16cd9a, 0x16cdd4), but its zero check and infra match read 32 bits (0x16cb30, 0x16cc03) [V]. We use the full 32-bit number throughout; only channel numbers above 255 differ | RE |
 
 ## Consequences
 

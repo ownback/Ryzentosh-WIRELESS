@@ -4,7 +4,7 @@
 // Pure logic: no kernel headers, so the host tests build it. The kernel side (W6) calls set() from slot 540,
 // get() from slot 514, and buildAwStart() for each AW start the radio reports, then posts the payload as event 41.
 // Component 5 (regulatory) and the infra link are injected as the small interfaces below; this file never decides
-// on its own what is tunable or DFS.
+// on its own what the locale has or what is DFS.
 //
 // - set() accepts what AppleBCMWLAN accepts: a valid header, then every entry the locale has at some width up to the
 //   request. It refuses with 22 for a malformed header and 6 for an entry that isn't in the locale. DFS, association,
@@ -29,7 +29,7 @@ namespace awdl {
 // set()'s return values, as AppleBCMWLAN's set returns them (RE-W6d §1).
 constexpr int kSeqOk = 0;
 constexpr int kSeqInvalid = 22;   // EINVAL: malformed header
-constexpr int kSeqUntunable = 6;  // ENXIO: an entry the radio can't tune
+constexpr int kSeqUntunable = 6;  // ENXIO: an entry the locale lacks at any width up to its request
 constexpr uint32_t kSeqVersion = 1;
 constexpr uint8_t kMaxEntries = 32;
 constexpr uint8_t kMaxEncoding = 1;
