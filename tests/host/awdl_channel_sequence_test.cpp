@@ -468,8 +468,9 @@ static void ac3DfsSixGhzWidth() {
     CHECK(sn.set(six) == awdl::kSeqUntunable);
 }
 
-// A14: rule 2 never refuses (0x16cc9d, 0x16cf0e). One channel, only DFS toggled: 44 isn't in the locale, the AP is on
-// it. Component 5 calls 44 DFS → rule 2, accepted at the AP's chanspec, no grant call for 44. Not DFS → rule 4 → 6.
+// ADR-0004 D2: rule 2 never refuses (0x16cca5, 0x16cf19). One channel, only DFS toggled: 44 isn't in the locale,
+// the AP is on it. Component 5 calls 44 DFS → rule 2, accepted at the AP's chanspec, no grant call for 44. Not DFS →
+// rule 4 → 6.
 static void ac2RuleTwoNeverRefuses() {
     for (Width apWidth : {Width::MHz20, Width::MHz40, Width::MHz80, Width::MHz160}) {
         MockRegulatory reg;
@@ -511,9 +512,9 @@ static void ac2RuleTwoNeverRefuses() {
     CHECK(s0.set(in0) == awdl::kSeqUntunable);
 }
 
-// A13: the encoding-1 fill channel (+0x9, 0xff = none) is resolved with getChanSpec before the entries: band 5 GHz if
-// >= 15, else 2.4 GHz; the header's request before the 5 GHz cap as ceiling; 6 when it fails (0x16ca6a-0x16ca9c →
-// 0x16d157). Encoding 0 copies the fill raw, with no lookup (0x16c9db → 0x16ca2f).
+// ADR-0004 D2: the encoding-1 fill channel (+0x9, 0xff = none) is resolved with getChanSpec before the entries:
+// band 5 GHz if >= 15, else 2.4 GHz; the header's request before the 5 GHz cap as ceiling; 6 when it fails
+// (0x16ca6a-0x16ca9c → 0x16d157). Encoding 0 copies the fill raw, with no lookup (0x16c9db → 0x16ca2f).
 static void ac2FillChannel() {
     MockInfra none;
     Sequence out;

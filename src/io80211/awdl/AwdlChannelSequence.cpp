@@ -106,8 +106,11 @@ bool ChannelSequence::resolve(const apple80211_channel &entry, uint8_t encoding,
             request = widthOf(entry.flags); // rule 1: the entry's width, uncapped
         } else if (out->infra && out->dfs) {
             // Rule 2: the AP's live channel and width, capped at 80 MHz only for a 5 GHz AP at 160 (0x16cc56-0x16cc79).
-            // Apple's "XZ" country alternative isn't coded (ADR-0004 open items).
-            request = ap.band == Band::GHz5 && ap.width >= Width::MHz160 ? Width::MHz80 : ap.width;
+            // It never refuses: Apple stores getChanSpec's result unchecked (0x16cca5, 0x16cf19). We don't ask
+            // component 5 at all and keep the AP's chanspec, where Apple's slot is empty on a locale miss (ADR-0004
+            // D2). Apple's "XZ" country alternative isn't coded (A11).
+            out->channel.width = ap.band == Band::GHz5 && ap.width >= Width::MHz160 ? Width::MHz80 : ap.width;
+            return true;
         } else if (out->dfs && (entry.flags & kNarrowBits) && !(entry.flags & kWideBits)) {
             // Rule 3: a DFS entry keeps a 20 or 40 MHz bit (0x16cde3-0x16ce0b).
             request = entry.flags & kApple80211ChanWidth40 ? Width::MHz40 : Width::MHz20;
@@ -137,6 +140,16 @@ int ChannelSequence::set(const apple80211_awdl_sync_channel_sequence &in) {
         break;
     default:
         break;
+    }
+    // The fill channel (+0x9, 0xff = none), encoding 1 only, before any entry: 5 GHz if >= 15, else 2.4 GHz, with the
+    // header's request before the 5 GHz cap as ceiling; 6 when the locale lacks it, 0 included (0x16ca6a-0x16ca9c →
+    // 0x16d157). Encoding 0 copies it raw with no lookup (0x16c9db → 0x16ca2f). Only the refusal lives
+    // here; programming the fill chanspec is the kernel side's (W6).
+    if (in.encoding != 0 && in.fill_channel != 0xff) {
+        const Band fillBand = in.fill_channel > kLast2GHzChannel ? Band::GHz5 : Band::GHz2;
+        Width granted;
+        if (!regulatory_.grant(in.fill_channel, fillBand, maxRequest, &granted))
+            return kSeqUntunable; // the previous sequence stays
     }
     Channel ap;
     const bool haveAp = infra_.apChannel(&ap);
